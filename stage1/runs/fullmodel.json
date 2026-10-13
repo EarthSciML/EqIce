@@ -1,0 +1,123 @@
+{
+  "component": "full PISM model (all process components chained in IceModel::step() order)",
+  "pism_revision": "v2.3.2 (fa11747)",
+  "type": "integrated_trajectory",
+  "description": "The complete Stage-3 target: every PISM v2.3.2 process component is chained in the exact order of IceModel::step() (src/icemodel/IceModel.cc:398) on the verification test-F grid (31 x 31 x 61, Lx = Ly = 900 km, Lz = 4000 m): combine_basal_melt_rate -> stress balance (SSA + SIA, 'ssa+sia', arr flow law, SSAFD Picard iteration history recorded) -> max_timestep (replica of IceModel::max_timestep()) -> basal yield stress (Mohr-Coulomb) -> age -> energy (BTU_Minimal + EnthalpyModel) -> flow_step -> front retreat (eigen + vonMises + Hayhurst + thickness + float-kill calving and constant frontal melt) -> sea level + ocean -> surface (test-F formulas) -> source term -> hydrology (Routing) -> bed deformation (pointwise isostasy) -> time step. Initial state: exact test-F geometry (bed = 0, sea level = 0), enthalpy from the exact test-F temperature field, age = 0, W_till = W = 0, calving/frontal melt inert (the test-F sheet has no ocean cells). 5 steps of dt = 1 yr: all finite time-step restrictions tie at exactly 31536000 s (see 'time'), and the observed reason string is 'age model (overrides 2D CFL)'.",
+  "regenerate": {
+    "command": "source stage1/runs/env.sh && stage1/instrument/instrument_icemodel -Mx 31 -My 31 -Mz 61 -n_steps 5 -dumps_dir stage1/dumps/fullmodel",
+    "note": "Run from the repo root. Override the grid with -Mx/-My/-Mz, the number of steps with -n_steps, and the output with -dumps_dir. Overwriting an existing inputs_stepNN.nc makes the netCDF library leave an inputs_stepNN.nc~ backup in the dumps directory (delete or ignore it)."
+  },
+  "domain": {
+    "Lx_m": 900000,
+    "Ly_m": 900000,
+    "Lz_m": 4000,
+    "Mx": 31,
+    "My": 31,
+    "Mz": 61,
+    "registration": "CELL_CENTER",
+    "periodicity": "NOT_PERIODIC",
+    "dx_m": 58064.516129,
+    "cell_area_m2": 3371488033.3,
+    "vertical_levels": "61 equally spaced levels, dz = 66.67 m",
+    "test_F": {
+      "L_m": 750000,
+      "H0_m": 3000,
+      "note": "exact test-F thickness H(r) for r <= L - 1 m, 0 beyond; bed = 0 everywhere; sea level = 0"
+    }
+  },
+  "time": {
+    "start": "0 (time.start = '' -> 0 s since the reference date)",
+    "dt": "1 yr = 31536000 s every step; time_stepping.maximum_time_step = 1 yr, bed_deformation.update_interval = 1 yr, and the 2D/3D CFL restrictions (whose dt_max is seeded with time_stepping.maximum_time_step, see stressbalance/timestepping.cc) all tie at exactly 31536000 s; std::sort tie-breaking among the equal restrictions picks the reason string 'age model (overrides 2D CFL)'",
+    "calendar": "365_day",
+    "run_length": "default 1000 yr (never reached in 5 steps; the 'end of the run' restriction is present but does not bind)"
+  },
+  "setup": {
+    "default_config": "all other pism_config.cdl defaults (energy.model = enthalpy, stress_balance.model = sia are overridden; geometry.remove_icebergs = no, time_stepping.skip.enabled = no, geometry.front_retreat.use_cfl = false, time_stepping.resolution = 1 s, frontal_melt.open_ocean_margins_only = no, geometry.grounded_cell_fraction = no stay at their defaults)",
+    "config_keys_that_matter": {
+      "stress_balance.model": "ssa+sia",
+      "stress_balance.ssa.flow_law": "arr",
+      "stress_balance.sia.flow_law": "arr",
+      "stress_balance.ssa.enhancement_factor": 1.0,
+      "stress_balance.sia.enhancement_factor": 1.0,
+      "stress_balance.sia.bed_smoother.range": 0.0,
+      "stress_balance.ice_free_thickness_standard": 10.0,
+      "energy.model": "enthalpy",
+      "grid.Mbz": 1,
+      "age.enabled": true,
+      "hydrology.model": "routing",
+      "bed_deformation.model": "iso",
+      "bed_deformation.update_interval": "1 yr",
+      "bed_deformation.mantle_density": 3300.0,
+      "time_stepping.maximum_time_step": "1 yr",
+      "time_stepping.adaptive_ratio": 0.12,
+      "calving.methods": "eigen_calving,vonmises_calving,hayhurst_calving,thickness_calving,float_kill",
+      "calving.eigen_calving.K": "3e16 m s",
+      "calving.thickness_calving.threshold": "300 m",
+      "calving.thickness_calving.file": "stage1/dumps/fullmodel/thickness_threshold_input.nc (minimal NetCDF-3 file with no thickness_calving_threshold variable, so init() falls back to the constant threshold)",
+      "frontal_melt.models": "constant",
+      "frontal_melt.constant.melt_rate": "1 m/day (default; inert on test-F)",
+      "geometry.part_grid.enabled": true,
+      "geometry.ice_free_thickness_standard": 0.01,
+      "basal_yield_stress.mohr_coulomb.till_phi_default": "30 degrees",
+      "basal_yield_stress.mohr_coulomb.till_effective_fraction_overburden": 0.02,
+      "basal_yield_stress.mohr_coulomb.till_cohesion": 0.0
+    },
+    "initial_state": {
+      "ice_thickness": "exact test-F H(r) (r <= 750 km - 1 m), 0 elsewhere",
+      "bed_elevation": "0 everywhere",
+      "sea_level_elevation": "0 everywhere (sea_level.model = constant, value 0)",
+      "enthalpy": "EC->enthalpy_permissive(T_exact(r,z), 0, EC->pressure(depth)) in ice, surface-temperature enthalpy in ice-free columns (bypasses EnergyModel::initialize(), which bootstraps from the surface temperature)",
+      "basal_melt_rate": "0 (bootstrapping.defaults.bmelt = 0)",
+      "age": "0 (age.initial_value = 0)",
+      "W_till, W, P": "0 (bootstrapping.defaults tillwat/bwat/bwp = 0)",
+      "tauc": "Mohr-Coulomb init: phi = 30 deg, N_till = effective_pressure(delta = 0.02, rho_i g H, W_till = 0)",
+      "bedrock thermal layer": "grid.Mbz = 1 -> BTU_Minimal",
+      "surface": "test-F formulas (T = Tmin + ST*r, M = exactFG(0,r,z,0).M * rho_ice inside, -0.02 m/yr outside); initialized at t = 0"
+    },
+    "deviations_from_pismv_test_F": [
+      "pismv -test F runs the full IceModel with an input file; here the initial state is constructed directly from the exact test-F formulas (equivalent to initialize_2d from a synthetic file with bed = 0, H = exactFG)",
+      "energy model: enthalpy (default) instead of the cold-ice temperature model used by pismv -test F; the enthalpy initial condition is set from the exact test-F temperature field",
+      "use_basal_melt_rate: yes (default); energy.basal_melt.use_grounded_cell_fraction is irrelevant (geometry.grounded_cell_fraction = no)",
+      "sea_level: constant 0 (pismv -test F also uses constant sea level)",
+      "stress balance: ssa+sia with the arr flow law and E = 1 for both SSA and SIA (pismv -test F defaults to sia); sia.bed_smoother.range = 0 (bed is flat)",
+      "calving: eigen + vonMises + Hayhurst + thickness + float-kill calving with K = 3e16 m s and thickness threshold 300 m (the subset covered by stage2/calving.esm); pismv -test F has no calving; all mechanisms are inert on test-F because the sheet has no ocean cells",
+      "frontal melt: constant model (requires geometry.part_grid.enabled = yes, which also activates the partially-filled-cell scheme); inert on test-F",
+      "hydrology: routing (default), driven by the combined basal melt rate and the SSA sliding speed",
+      "bed deformation: pointwise isostasy with a 1-yr update interval (default model is none)",
+      "age: enabled (pismv -test F has age disabled by default)",
+      "ocean::Constant and sea_level::SeaLevel are constructed directly (no factory/InitializationHelper wrappers); the dumped shelf-base temperature is the post-update pressure melting point T0 - beta_CC*rho_i*g*H (271.0 K at the dome to 273.15 K ice-free) and the shelf-base mass flux is melt_rate*rho_i with melt_rate = 0.051914 m/Julian-yr (the init message converts with the Julian year, so the displayed 'm/year' value is not the 365-day rate)",
+      "the iceberg remover is not allocated (geometry.remove_icebergs = no, the default), so enforce_consistency_of_geometry(REMOVE_ICEBERGS) only runs the consistency cleanup"
+    ],
+    "coupling_notes": "All steps use the C++ model's own component APIs in IceModel::step() order; IceModel::step() itself is not instantiated. The SSAFD Picard chain (solve/picard_iteration/picard_manager/picard_strategy_regularization) is copied verbatim from SSAFD.cc with a recorder hook after outer_iterations = k + 1; the front-retreat step (identify_open_ocean, retreat-rate combination, update_geometry, ensure_consistency, remove_narrow_tongues, modified-cell-type mask, float-kill/thickness updates, iceberg-removal accounting) and max_timestep (submodel restrictions + max + end-of-run + 2D CFL + diffusivity + resolution floor) are copied verbatim from frontretreat.cc/timestepping.cc."
+  },
+  "dump_files": {
+    "meta.txt": "pism revision, config file, component, description, n_steps, grid, command line",
+    "parameters.csv": "ALL config keys (values + units)",
+    "steps.csv": "per step: t (s and 365-day years), dt + reason, ice volume, max H/speed/tauc/basal melt/age/vertical velocity, calving and frontal-melt volume changes, max bed change, total subglacial water",
+    "stress_balance/inputs_stepNN.nc": "pre-step geometry (thk_sb, usurf_sb, topg_sb, mask_sb), tauc_sb, velocity (ubar/vbar), F_b, taud (utaud/vtaud), nuH (staggered), hardness, bmelt_sb, wcp_sb",
+    "stress_balance/columns.csv": "per cell: step,i,j,x,y,H,surface,bed,mask,tauc,u,v,speed,F_b,taud_x,taud_y,nuH_x,nuH_y,hardness_x,hardness_y,bmelt,water_column_pressure",
+    "stress_balance/picard/columns.csv": "per outer iteration: step,k,ksp_iterations,reason,nuH_norm,nuH_norm_change,rel_change,max_speed + totals row k = -1",
+    "stress_balance/picard/step1_iterNN.nc": "SSA velocity (ussa_velocity/vssa_velocity) and nuH (nuH_x/nuH_y) after each outer iteration of step 1",
+    "basal_strength/columns.csv": "per cell: step,i,j,x,y,H,W_till,W,phi,tauc,N_till (N_till = MohrCoulombPointwise::effective_pressure cross-check)",
+    "age/inputs_stepNN.nc + columns.csv": "per (i,j,k): geometry, u3/v3/w3, age_in/age_out (s)",
+    "energy/inputs_stepNN.nc + columns.csv": "per (i,j,k): geometry, surface_temp, basal_heat_flux, F_b, sigma, u3/v3/w3, E_in/E_out, bedtoptemp",
+    "energy/basal_melt_rate.csv": "per cell: combined basal melt rate (m/s) at the end of each step",
+    "geometry/columns.csv": "per cell: step,i,j,x,y,H_in,H_flow,H_calving,H_out,Href,mask,conservation_error,flux_divergence,tsmb,bsmb,dH_flow,dH_calving,dH_frontal_melt",
+    "calving/columns.csv": "per cell: step,i,j,x,y,mask,H,eigen1,eigen2,vonmises_e1,vonmises_e2,eigen_rate,vonmises_rate,hayhurst_rate,frontal_melt_rate,retreat_rate,removed_rates,removed_float_kill,removed_thickness,open_ocean",
+    "surface_ocean/columns.csv": "per cell: step,i,j,x,y,smb,surface_temp,accumulation,melt,runoff,shelf_base_temp,shelf_base_mass_flux,water_column_pressure,sea_level",
+    "hydrology/columns.csv": "per cell: step,i,j,x,y,W_till_in,W_till_out,W_in,W_out,overburden,flux_u,flux_v,sliding_speed",
+    "bed/columns.csv": "per cell: step,i,j,x,y,topg_in,topg_out,uplift,load,load_last",
+    "thickness_threshold_input.nc": "minimal NetCDF-3 input file for calving.thickness_calving.file (no threshold variable -> constant 300 m threshold)"
+  },
+  "checks": {
+    "dt": "31536000 s (1 yr) every step; reason string 'age model (overrides 2D CFL)' (all finite restrictions -- age/energy 3D CFL, bed deformation, 2D CFL, max -- tie at exactly 31536000 s; the CFL dt_max values are seeded with time_stepping.maximum_time_step)",
+    "mass_conservation": "max |conservation_error| ~ 0 over the flow step (GeometryEvolution's own conservation bookkeeping)",
+    "calving_inert": "calving and frontal-melt volume changes exactly 0 m^3 on test-F (no ocean cells); removed_* fields 0 everywhere",
+    "age": "max age after step N = N yr in the ice interior (age advances 1 s per second; surface boundary layer stays younger)",
+    "velocities": "SSA+SIA surface velocities ~ 1-3 m/yr (test-F order of magnitude), zero at the dome and at the margin",
+    "tauc": "tauc = tan(30 deg) * N_till with N_till = effective_pressure(0.02, rho_i g H, W_till = 0); max tauc = tan(30 deg) * 0.98 * rho_i g H0 ~ 1.55e7 Pa at the dome",
+    "isostasy": "max |topg_out - topg_in + f*(load - load_last)| = 0 m with f = rho_ice/rho_mantle (pointwise isostasy relation at each 1-yr bed update); the bed subsides by -f*(load - load_last) where the sheet grows",
+    "basal_melt": "combined basal melt rate 0 m/s on test-F (the exact solution is cold-based; the enthalpy model's temperate bulge near the dome may produce a tiny melt rate)",
+    "water": "total subglacial water starts at 0 m^3 and grows only by basal melt input (routing with W_till absorbing the input)"
+  }
+}
