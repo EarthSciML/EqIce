@@ -158,5 +158,78 @@ impact, whether the `.esm` reproduces or corrects it, and status.
   `Inputs::dump()`.
 
 ---
-(no `.esm`-reproducible physics bugs found yet — Stage 2 will populate this file
-as component tests are compared against the C++ implementations.)
+## 7. Config::set_number() stores values in the key's declared units, not internal units
+
+- **Location:** `src/util/Config.cc` (`Config::set_number`), found by the
+  Stage-3 full-model driver (`stage1/instrument/instrument_icemodel.cc`).
+- **Description:** passing a value in the key's *internal* units to a key
+  whose declared unit is e.g. `"365days"` silently stores the raw number in
+  the declared units — passing SI seconds for a dt key set 31.5 **million**
+  years (the first full-model run took 152-yr steps because of exactly this).
+- **Impact on results:** severe if a driver/config sets such keys with SI
+  values; the unit conversion must be done by the caller.
+- **Reproduced/corrected in .esm:** n/a (C++ config API quirk); the .esm
+  world is unit-explicit, so the hazard does not exist there.
+- **Status:** documented; driver converts explicitly before `set_number`.
+
+## 8. udunits "years" is the Julian year (365.2425 d), not the 365-day model year
+
+- **Location:** UDUNITS-2 calendar (used by PISM's `units::convert`), found by
+  the Stage-3 full-model driver.
+- **Description:** `units::convert(1.0, "years", "seconds")` =
+  31556925.97 s (Julian year), whereas PISM's model year / `max_timestep`
+  uses 365-day years (31536000 s). PISM display messages (e.g. ConstantOcean
+  "0.051914 m/year") are also Julian-year-based.
+- **Impact on results:** unit-conversion discrepancies between dumps and
+  expectations if the wrong year convention is used; the Stage-2 .esm
+  components already use the tropical year 3.15569259747e7 s (UDUNITS) for
+  basal-drag bit-exactness.
+- **Reproduced/corrected in .esm:** the .esm components pin the tropical year
+  explicitly (documented in PROGRESS.md); no correction needed.
+- **Status:** documented; conversion convention is per-context.
+
+## 9. PISM 2.3.2 default constants.ice.density = 910 kg/m³ (not 917)
+
+- **Location:** `src/pism_config.cdl` (`constants.ice.density`), found by the
+  Stage-3 full-model driver.
+- **Description:** the v2.3.2 default ice density is 910 kg/m³; 917 appears
+  only in specific test configurations.
+- **Impact on results:** mass/force conversions in the full model differ from
+  any .esm component that assumed 917; the stage-2 components pinned their
+  values from the per-boundary dumps, but the full-model driver must use the
+  default 910 (or override explicitly).
+- **Reproduced/corrected in .esm:** .esm components take density as a pinned
+  parameter from their dumps; no correction needed.
+- **Status:** documented; the full-model run config records the value used.
+
+## 10. PointwiseIsostasy::init_impl() never sets m_topg_last (anchors first update to 0)
+
+- **Location:** `src/earth/PointwiseIsostasy.cc` (`init_impl`), found by the
+  Stage-3 full-model driver.
+- **Description:** `init_impl()` leaves `m_topg_last` at its fresh-allocation
+  value (0); only `bootstrap_impl()` sets it. A cold start with a nonzero
+  initial bed would have its first update anchored to `topg_last = 0`,
+  discarding the initial bed. Invisible on test-F (initial bed = 0), so the
+  driver could not trigger it — the anchor bug is latent.
+- **Impact on results:** wrong first-step bed displacement for nonzero
+  initial beds (e.g. real topographies, test V).
+- **Reproduced/corrected in .esm:** n/a (not exercised by the dumps);
+  the `bed_deformation.esm` component reproduces the *correct* anchoring.
+- **Status:** documented; candidate upstream fix: set `m_topg_last = topg`
+  at the end of `init_impl`.
+
+## 11. max_timestep ties: dt_max seeded with time_stepping.maximum_time_step; reason is std::sort tie-breaking
+
+- **Location:** `src/stressbalance/timestepping.cc` (2D/3D CFL), found by the
+  Stage-3 full-model driver.
+- **Description:** `dt_max` is seeded with `time_stepping.maximum_time_step`
+  and, with near-zero velocities, all five finite restrictions tie at exactly
+  31536000 s; the reported "reason" is then pure `std::sort` tie-breaking
+  (e.g. "age model (overrides 2D CFL)" on the test-F run). Reproducing the
+  driver's step size required replicating the full 17-entry submodel map and
+  the three infinite "reporting" restrictions.
+- **Impact on results:** none on physics (all restrictions equal); affects
+  reproducibility of step sizes and the recorded reason string.
+- **Reproduced/corrected in .esm:** the .esm orchestration takes dt from the
+  dumps (`steps.csv`), so the tie-break is irrelevant there.
+- **Status:** documented.
