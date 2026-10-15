@@ -1079,6 +1079,31 @@ deferred.
   energy3d 91/91 interpreter (both re-run by the manager); full 13-file native
   regression 3443/3443 per the energy3d worker (re-run on main, see below).
 
+## Milestone 5 (continued) — Stage 3: `stage3/eqice.esm` orchestration WIP committed (validation-passing)
+
+The top-level orchestration worker (wt-eqice, still in flight) has produced the
+`stage3/` building blocks — all validation-passing, merged to main as `0a7b86c`
+(commit `24930e0` on wt/eqice; the worker's tests were still being finalized
+when the session was interrupted, so this is a WIP checkpoint, not the final
+deliverable):
+
+- `stage3/eqice.esm` (5.5 MB) — the top-level assembly: substep chain wired
+  with mounts + variable_map couplings per PLAN.md §6.3.
+- `stage3/ssa_hybrid.esm` + `ssa_hybrid_templates.esm` (3.8 MB) — the 2-D SSA
+  equilibrium with basal drag (the item stress_balance deferred) in
+  relaxation form.
+- `stage3/basal_yield_2d.esm`, `stage3/eqice_energy.esm`,
+  `stage3/eqice_hydrology.esm`, `stage3/eqice_templates.esm`.
+- `stage3/testf_surface.esm` — has a units error (divQ: length·time^-1 vs
+  length³·time^-2), NOT committed; preserved at
+  `/scratch.local/ctessum/eqice/archive/` for the continuation session.
+- Worker probes (probe/, probe_M*.esm) archived to the same scratch dir.
+
+Next: continue the wt-eqice session (ses_ec8963148ffegQFNIi1ftcERpE) — fix
+testf_surface's units, finalize the inline tests vs the full-model dumps
+(`stage1/dumps/fullmodel/`), get every assertion green, then close the
+milestone.
+
 ## Milestone 5 — Stage 3: full-model C++ driver authored, built, run, and merged ✅
 
 The first Stage-3 deliverable (design in PLAN.md §6: PISM-matching operator
