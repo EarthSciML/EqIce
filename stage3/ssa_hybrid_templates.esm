@@ -1,0 +1,188 @@
+{
+  "esm": "1.1.0",
+  "metadata": {
+    "name": "ssa_hybrid_templates",
+    "description": "Expression-template library for the PISM SSA hybrid (stage 3 of the eqice project): the pointwise maps of the SSAFD shallow-shelf stress balance -- the staggered face thickness and face enthalpy of SSAFDBase::compute_average_ice_hardness (the icy-cell thickness rule), the Arrhenius averaged hardness at a face, the upstream (uphill) surface-gradient approximation and the driving stress with the pressure gate, the face effective viscosity nuH = nu*Hf + epsilon, the extrapolation of ice-free velocities next to ice (SSA::extrapolate_velocity), the plastic basal drag coefficient and the basal frictional heating with the ocean-mask zero (ShallowStressBalance::compute_basal_frictional_heating), and the replace-zero-diagonal guard of SSAFDBase::fd_operator. All bodies are pointwise scalar maps: the faq chains that assemble the vertical hardness integral and the 18-point momentum stencil live in the consuming model (ssa_hybrid.esm), which must also import ./ice_rheology_templates.esm (arrhenius_softness, pressure_adjusted_temperature, hardness_from_softness) and ./basal_templates.esm (plastic_drag) for the referenced templates, and ./sia_templates.esm for trapezoid_step. Free names in template bodies (rho_ice, g, A_cold, Q_cold, R_ideal_gas, n, epsilon, beta_ifb, eps_drag) resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/ssa/{SSAFDBase.cc,SSA.cc}, stage1/pism/src/stressbalance/ShallowStressBalance.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:ssa", "grid:cartesian_uniform_2d"]
+  },
+  "expression_templates": {
+    "ssa_face_thickness": {
+      "description": "Staggered face thickness of SSAFDBase::compute_average_ice_hardness: 0.5*(H_c + H_n) when both adjacent cells are icy, else the thickness of the icy cell of the pair (the face between an icy and an ice-free cell carries the full ice thickness of the icy cell).",
+      "params": ["H_c", "H_n", "icy_c", "icy_n"],
+      "match": { "op": "ssa_face_thickness", "args": ["H_c", "H_n", "icy_c", "icy_n"] },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          { "op": "==", "args": [{ "op": "+", "args": ["icy_c", "icy_n"] }, 2.0] },
+          { "op": "*", "args": [0.5, { "op": "+", "args": ["H_c", "H_n"] }] },
+          { "op": "ifelse", "args": [
+            { "op": "==", "args": ["icy_c", 1.0] },
+            "H_c",
+            "H_n"
+          ] }
+        ]
+      }
+    },
+    "ssa_face_enthalpy": {
+      "description": "Staggered face enthalpy: the arithmetic mean of the two adjacent columns' enthalpies at the same level (SSAFDBase::compute_average_ice_hardness E[k] = 0.5*(E_ij[k] + E_offset[k])).",
+      "params": ["E_c", "E_n"],
+      "match": { "op": "ssa_face_enthalpy", "args": ["E_c", "E_n"] },
+      "body": {
+        "op": "*",
+        "args": [0.5, { "op": "+", "args": ["E_c", "E_n"] }]
+      }
+    },
+    "ssa_hardness_arrhenius": {
+      "description": "Flow-law hardness at a point: B = (A_cold*exp(-Q_cold/(R*T_pa(E,p))))^(-1/n) with the pressure-adjusted temperature of the enthalpy converter (the Paterson-Budd cold branch; the vertical chain that averages B over the face column lives in the consuming model).",
+      "params": ["E", "p"],
+      "match": { "op": "ssa_hardness_arrhenius", "args": ["E", "p"] },
+      "body": {
+        "op": "hardness_from_softness",
+        "args": [
+          { "op": "arrhenius_softness", "args": [
+            "A_cold",
+            "Q_cold",
+            { "op": "pressure_adjusted_temperature", "args": ["E", "p"] }
+          ] },
+          "n"
+        ]
+      }
+    },
+    "ssa_diff_uphill": {
+      "description": "The upstream (uphill) surface-slope approximation of SSAFDBase::diff_uphill(L, C, R) over the two one-sided differences dL = C - L and dR = R - C: when dL and dR have the same sign return the smaller-magnitude one (the uphill difference), else the centered 0.5*(dL + dR).",
+      "params": ["dL", "dR"],
+      "match": { "op": "ssa_diff_uphill", "args": ["dL", "dR"] },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          { "op": ">", "args": [{ "op": "*", "args": ["dL", "dR"] }, 0.0] },
+          { "op": "ifelse", "args": [
+            { "op": "<", "args": ["dL", 0.0] },
+            "dL",
+            "dR"
+          ] },
+          { "op": "*", "args": [0.5, { "op": "+", "args": ["dL", "dR"] }] }
+        ]
+      }
+    },
+    "ssa_driving_stress_x": {
+      "description": "X-component of the gravitational driving stress taud_x = -rho_ice*g*H*diff_uphill(surface)/dx (the pressure-gated SSAFDBase::compute_driving_stress; the pressure gate p <= 0 -> 0 lives in the consuming model).",
+      "params": ["p", "hx"],
+      "match": { "op": "ssa_driving_stress_x", "args": ["p", "hx"] },
+      "body": { "op": "*", "args": [{ "op": "-", "args": ["p"] }, "hx"] }
+    },
+    "ssa_driving_stress_y": {
+      "description": "Y-component of the gravitational driving stress taud_y = -rho_ice*g*H*diff_uphill(surface)/dy (see ssa_driving_stress_x).",
+      "params": ["p", "hy"],
+      "match": { "op": "ssa_driving_stress_y", "args": ["p", "hy"] },
+      "body": { "op": "*", "args": [{ "op": "-", "args": ["p"] }, "hy"] }
+    },
+    "ssa_nuH": {
+      "description": "Staggered effective viscosity times thickness plus the regularization: nuH = nu*Hf + epsilon (SSAFDBase::compute_nuH_everywhere with e_factor = 1 and nuH_regularization = epsilon); the notional-strength branch Hf < min_thickness lives in the consuming model.",
+      "params": ["nu", "Hf"],
+      "match": { "op": "ssa_nuH", "args": ["nu", "Hf"] },
+      "body": {
+        "op": "+",
+        "args": [
+          { "op": "*", "args": ["nu", "Hf"] },
+          "epsilon"
+        ]
+      }
+    },
+    "ssa_extrapolate": {
+      "description": "The ice-free-next-to-ice velocity extrapolation of SSA::extrapolate_velocity: the arithmetic mean of the icy N/E/S/W neighbors' velocities divided by max(N, 1), or the cell's own velocity when no neighbor is icy (isolated ice-free cells keep the KSP solution).",
+      "params": ["u_c", "u_n", "u_e", "u_s", "u_w", "icy_n", "icy_e", "icy_s", "icy_w"],
+      "match": { "op": "ssa_extrapolate", "args": ["u_c", "u_n", "u_e", "u_s", "u_w", "icy_n", "icy_e", "icy_s", "icy_w"] },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          { "op": ">", "args": [
+            { "op": "+", "args": ["icy_n", "icy_e", "icy_s", "icy_w"] },
+            0.0
+          ] },
+          { "op": "/",
+            "args": [
+              { "op": "+", "args": [
+                { "op": "*", "args": ["icy_n", "u_n"] },
+                { "op": "*", "args": ["icy_e", "u_e"] },
+                { "op": "*", "args": ["icy_s", "u_s"] },
+                { "op": "*", "args": ["icy_w", "u_w"] }
+              ] },
+              { "op": "max", "args": [
+                { "op": "+", "args": ["icy_n", "icy_e", "icy_s", "icy_w"] },
+                1.0
+              ] }
+            ] },
+          "u_c"
+        ]
+      }
+    },
+    "ssa_basal_drag_coefficient": {
+      "description": "The basal drag coefficient beta of SSAFDBase::fd_operator: beta_ifb on ice-free bedrock (mask 0), the plastic-law tauc/sqrt(eps_drag^2 + u^2 + v^2) on grounded ice (mask 2), and 0 on floating ice and ice-free ocean (masks 3 and 4).",
+      "params": ["mask", "tauc", "u", "v"],
+      "match": { "op": "ssa_basal_drag_coefficient", "args": ["mask", "tauc", "u", "v"] },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          { "op": "==", "args": ["mask", 0.0] },
+          "beta_ifb",
+          { "op": "ifelse", "args": [
+            { "op": "==", "args": ["mask", 2.0] },
+            { "op": "plastic_drag", "args": ["tauc", "eps_drag", "u", "v"] },
+            0.0
+          ] }
+        ]
+      }
+    },
+    "ssa_basal_frictional_heating": {
+      "description": "Basal frictional heating F_b = C*(u^2 + v^2) with the plastic drag coefficient C (ShallowStressBalance::compute_basal_frictional_heating, evaluated on the post-extrapolation velocity), zeroed on ice-free ocean (mask 4).",
+      "params": ["mask", "C", "u", "v"],
+      "match": { "op": "ssa_basal_frictional_heating", "args": ["mask", "C", "u", "v"] },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          { "op": "==", "args": ["mask", 4.0] },
+          0.0,
+          { "op": "*", "args": [
+            "C",
+            { "op": "+", "args": [
+              { "op": "^", "args": ["u", 2] },
+              { "op": "^", "args": ["v", 2] }
+            ] }
+          ] }
+        ]
+      }
+    },
+    "ssa_zero_diagonal_guard": {
+      "description": "The replace-zero-diagonal guard of SSAFDBase::fd_operator: when the assembled diagonal entry base_diag + beta vanishes (|.| < 1e-16) it is replaced by beta_ice_free_bedrock (the configuration stress_balance.ssa.fd.replace_zero_diagonal_entries = true); otherwise the entry stands.",
+      "params": ["base_diag", "beta"],
+      "match": { "op": "ssa_zero_diagonal_guard", "args": ["base_diag", "beta"] },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          { "op": "<", "args": [
+            { "op": "abs", "args": [{ "op": "+", "args": ["base_diag", "beta"] }] },
+            1e-16
+          ] },
+          "beta_ifb",
+          { "op": "+", "args": ["base_diag", "beta"] }
+        ]
+      }
+    },
+    "ssa_speed": {
+      "description": "Speed of the post-extrapolation velocity: sqrt(u_pp^2 + v_pp^2).",
+      "params": ["u", "v"],
+      "match": { "op": "ssa_speed", "args": ["u", "v"] },
+      "body": {
+        "op": "sqrt",
+        "args": [
+          { "op": "+", "args": [
+            { "op": "^", "args": ["u", 2] },
+            { "op": "^", "args": ["v", 2] }
+          ] }
+        ]
+      }
+    }
+  }
+}
