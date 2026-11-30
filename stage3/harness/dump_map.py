@@ -17,6 +17,9 @@ SSA_INPUTS = {
     "ssa.topg": (cs("stress_balance"), "bed"),
     "ssa.tauc": (cs("stress_balance"), "tauc"),
     "ssa.E": (nc(EN), "enthalpy_in"),
+    # the Picard warm start: PISM keeps the previous step's (extrapolated) SSA velocity; 0 before step 1
+    "ssa.u": (("csv_prev", "stress_balance", None), "u"),
+    "ssa.v": (("csv_prev", "stress_balance", None), "v"),
 }
 SSA_OUTPUTS = {
     "ssa.u_pp": (cs("stress_balance"), "u"),

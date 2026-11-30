@@ -96,6 +96,10 @@ STAGES = {
 
 
 def read_field(src, field, n):
+    if src[0] == "csv_prev":
+        if n == 1:
+            return np.zeros_like(dumps.read_columns(src[1], 1, src[2])[field])
+        return dumps.read_columns(src[1], n - 1, src[2])[field]
     if src[0] == "csv":
         return dumps.read_columns(src[1], n, src[2])[field]
     return dumps.read_netcdf(src[1].format(n=n), field)
