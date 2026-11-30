@@ -1267,3 +1267,20 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
 - **Not yet**: energy, age, hydrology, calving/front retreat, part-grid, the SIA 3-D velocities; they wait
   for decisions listed in the run notes (vertical grid of energy/age, stored stress-balance fields,
   boundary rows and drainage as maps, hydrology clipping, inert processes, initial state).
+
+### Run 1, continued (after the user's answers to Q1–Q11)
+
+- **Components added:** `energy.esm` (enthalpy on the 61 storage levels; coefficients and Dirichlet rows set by
+  the `energy_boundary` map, drainage and basal melt by `energy_post`), `age.esm`, `hydrology.esm` (Routing as
+  a substep increment plus the `hydrology_clip` map and the cfl/diffusive limits), `calving.esm` (float kill
+  and thickness calving; rates and the retreat geometry update deferred); the SIA's 3-D velocities, vertical
+  velocity and strain heating; stored fields as states without tendency (map targets).
+- **Initial state:** `data/make_testf_initial.py` writes `data/testf_initial.nc` (gitignored) from the step-1
+  C++ inputs; `eqice.esm`'s `init` model reads it through data-fed parameters and `ic` equations.
+- **Planning:** the whole `eqice.run.json` plans at 7 x 7 with EarthSciIntegrator's `m4b-maps-limits` branch;
+  with the data and the `every` node replaced (the runtime example implements neither yet) all five steps
+  run on a 7 x 7 window.
+- **Checks on windows:** 3-D velocities, w and strain heating match the C++ to 6e-16; the energy/age step
+  matches a numpy replica of PISM's scheme on the storage grid; the storage grid itself differs from PISM's
+  62-level fine grid by up to 1.3e3 J/kg just below the surface (42 J/kg deeper) on step 1, and age likewise
+  near the surface; hydrology: W_till bit-exact, W to 1.1e-5.
