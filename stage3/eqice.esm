@@ -60,64 +60,64 @@
         "H0": {
           "type": "parameter",
           "units": "m",
-          "default": 0.0,
-          "description": "Initial ice thickness. Read from testf_initial.nc.",
+          "default": 1000.0,
+          "description": "Initial ice thickness. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "H0"}}
         },
         "E0": {
           "type": "parameter",
           "units": "J/kg",
-          "default": 0.0,
-          "description": "Initial enthalpy. Read from testf_initial.nc.",
+          "default": 100000.0,
+          "description": "Initial enthalpy. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y", "zlev"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "E0"}}
         },
         "age0": {
           "type": "parameter",
           "units": "s",
-          "default": 0.0,
-          "description": "Initial age. Read from testf_initial.nc.",
+          "default": 30000000.0,
+          "description": "Initial age. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y", "zlev"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "age0"}}
         },
         "topg0": {
           "type": "parameter",
           "units": "m",
-          "default": 0.0,
-          "description": "Initial bed elevation. Read from testf_initial.nc.",
+          "default": 1.0,
+          "description": "Initial bed elevation. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "topg0"}}
         },
         "tauc0": {
           "type": "parameter",
           "units": "Pa",
-          "default": 0.0,
-          "description": "Yield stress the first SSA solve reads. Read from testf_initial.nc.",
+          "default": 100000.0,
+          "description": "Yield stress the first SSA solve reads. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "tauc0"}}
         },
         "load_last0": {
           "type": "parameter",
           "units": "m",
-          "default": 0.0,
-          "description": "Load of the last bed update before the run. Read from testf_initial.nc.",
+          "default": 1000.0,
+          "description": "Load of the last bed update before the run. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "load_last0"}}
         },
         "W0": {
           "type": "parameter",
           "units": "m",
-          "default": 0.0,
-          "description": "Initial transportable water. Read from testf_initial.nc.",
+          "default": 0.01,
+          "description": "Initial transportable water. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "W0"}}
         },
         "W_till0": {
           "type": "parameter",
           "units": "m",
-          "default": 0.0,
-          "description": "Initial till water. Read from testf_initial.nc.",
+          "default": 0.01,
+          "description": "Initial till water. Read from testf_initial.nc; the default is only a typical magnitude, which the planner samples around.",
           "shape": ["x", "y"],
           "update": {"kind": "data", "source": "testf_initial", "from": {"file_variable": "W_till0"}}
         }

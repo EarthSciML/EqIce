@@ -35,7 +35,7 @@ wrote it. `stage3/harness/dump_map.py` holds the same table as data; this file i
 | `hardness_x`, `hardness_y` / `ice_hardness[0]`, `[1]` | `ssa.hardness_x`, `ssa.hardness_y` | output (state-only) |
 | `bmelt` / `bmelt_sb` | `sources.bmelt` | input (stored by the `basal_melt` map at the start of the step) |
 | `water_column_pressure` / `wcp_sb` | — | not modelled (ocean water column pressure; CFBC is off) |
-| `energy/inputs_stepN.nc` `enthalpy_in` | `ssa.E`, `sia.E` (later `energy.E`) | input (pre-step enthalpy) |
+| `energy/inputs_stepN.nc` `enthalpy_in` | `energy.E` (read by `ssa.E`, `sia.E`) | input (pre-step enthalpy) |
 | `picard/columns.csv` `k`, `rel_change` | the solve record of node `ssa_solve` | iteration count and last relative change (QUESTIONS.md Q8: PISM's norm differs) |
 | `picard/step1_iterNN.nc` `ussa_velocity`, `nuH_x`, `nuH_y` | `ssa.u`, `ssa.nuH` per Picard iterate | step 1 only |
 
@@ -46,7 +46,7 @@ The SSA's own cell type (`ssa.mask`, threshold 10 m) is not dumped.
 | Dump field | Model variable | Role |
 |---|---|---|
 | `H` | `geometry.H` | input (pre-step) |
-| `W_till` | `yield_stress.W_till` (later `hydrology.W_till`) | input (previous step's hydrology) |
+| `W_till` | `hydrology.W_till` (read by `yield_stress.W_till`) | input (previous step's hydrology) |
 | `phi` (degrees) | `yield_stress.phi_deg` | input (30 everywhere) |
 | `N_till` | `yield_stress.N_till` | output |
 | `tauc` | `yield_stress.tauc_new` → `yield_stress.tauc` | output of the `yield_stress` map |
@@ -88,18 +88,48 @@ The SSA's own cell type (`ssa.mask`, threshold 10 m) is not dumped.
 | `topg_out` | `bed.topg_new` → `bed.topg` | output of the map |
 | `uplift` (m/s) | `bed.uplift_new` → `bed.uplift` | output |
 
-## Energy, age, hydrology, calving (components not written yet)
+## Energy and age (`energy/inputs_stepN.nc`, `columns.csv`, `basal_melt_rate.csv`; `age/…`; driver stages 5, 6)
 
-| Dump | Planned model variable |
-|---|---|
-| `energy/inputs_stepN.nc` `enthalpy_in`, `enthalpy`; CSV `E_in`, `E_out` | `energy.E` before and after the energy leaf and `energy_post` |
-| `energy` `uvel`, `vvel`, `wvel_rel`, `strain_heating`; CSV `u3`, `v3`, `w3`, `sigma` | `sb.u3`, `sb.v3`, `sb.w3`, `sb.sigma` (stored stress-balance fields) |
-| `energy` `heat_flux_from_bedrock`, `bedtoptemp`; CSV `basal_heat_flux`, `bedtoptemp` | `energy.G_basal`, `energy.T_bedtop` (BTU_Minimal) |
-| `energy` `ice_surface_temp` | `surface.T_surface` |
-| `energy/basal_melt_rate.csv` `basal_melt_rate` | `energy.bmelt` (the next step's `sources.bmelt_grounded`) |
-| `age/inputs_stepN.nc` `age_in`, `age`; CSV `age_in`, `age_out` | `age.age` before and after the age leaf |
-| `hydrology/columns.csv` `W_till_in/out`, `W_in/out`, `overburden`, `flux_u/v`, `sliding_speed` | `hydrology.W_till`, `hydrology.W`, `hydrology.P_overburden`, `hydrology.Q_x/y`, `sb.u_adv`/`v_adv` speed |
-| `calving/columns.csv` (all rates 0 on Test F) | `calving.*` rates, `front_retreat` map |
+| Dump field (NetCDF / CSV) | Model variable | Role |
+|---|---|---|
+| `enthalpy_in` / `E_in` | `energy.E` before `energy_boundary` | input (pre-step state) |
+| `enthalpy` / `E_out` | `energy.E` after `energy_post` | output |
+| `uvel`, `vvel`, `wvel_rel` (m/year) / `u3`, `v3`, `w3` | `sia.u3`, `sia.v3`, `sia.w3` → `sb.u3`, `sb.v3`, `sb.w3` | stress-balance output, energy and age input |
+| `strain_heating` / `sigma` | `sia.strain_heating` → `sb.sigma` | the same |
+| `bfrict` (mW/m²) / `F_b` | `ssa.F_b` → `sb.F_b` | the same |
+| `heat_flux_from_bedrock` (mW/m²) / `basal_heat_flux` | `energy.q_geo` | input (BTU_Minimal: the geothermal flux, 0.042 W/m²) |
+| `ice_surface_temp` / `surface_temp` | `surface.T_surface` | input |
+| `thk`, `mask`, `usurf`, `topg` | `geometry.H`, `geometry.mask`, `geometry.surface`, `bed.topg` | input (pre-step) |
+| `bedtoptemp` | — | BTU_Minimal's bedrock-top temperature, not modelled (its flux is the geothermal flux) |
+| `basal_melt_rate.csv` `basal_melt_rate` | `energy.bmelt_new` → `energy.bmelt` | output (grounded rate; the next step's `sources.bmelt_grounded`) |
+| `age/inputs_stepN.nc` `age_in`, `age`; CSV `age_in`, `age_out` | `age.age` before `energy_boundary` and after the energy/age leaf | input, output |
+
+The C++ solves each column on a 62-level fine grid and interpolates (bugs.md #12); the model uses the 61
+storage levels (QUESTIONS.md Q1), so energy and age tolerances come from the measured difference.
+
+## Hydrology (`hydrology/columns.csv`; driver stage 12)
+
+| Dump field | Model variable | Role |
+|---|---|---|
+| `W_in`, `W_out` | `hydrology.W` before and after the hydrology subcycle | input, output |
+| `W_till_in`, `W_till_out` | `hydrology.W_till` before and after | input, output |
+| `overburden` | `hydrology.R` (= overburden on the flat Test F bed) | check |
+| `flux_u`, `flux_v` | — | the step-averaged flux, a diagnostic, not modelled |
+| `sliding_speed` | `ssa.speed` | not used by Routing |
+
+## Calving (`calving/columns.csv`; driver stage 8)
+
+| Dump field | Model variable | Role |
+|---|---|---|
+| `H` (after front retreat), `mask` | `calving.H_calved` → `geometry.H` after `front_retreat` | output (equals `H_flow` on Test F) |
+| `removed_float_kill`, `removed_thickness` | `H - calving.H_fk`, `calving.H_fk - calving.H_calved` | 0 on Test F |
+| `eigen1`, `eigen2`, `vonmises_*`, `*_rate`, `retreat_rate`, `removed_rates`, `open_ocean` | — | calving rates and front retreat, deferred (QUESTIONS.md Q6); 0 on Test F |
+
+## Initial state (`data/testf_initial.nc`, from `data/make_testf_initial.py`)
+
+`init.H0`, `init.topg0`, `init.tauc0`, `init.load_last0`, `init.E0`, `init.age0`, `init.W0`, `init.W_till0`
+are the step-1 inputs above (`H`, `bed`, `tauc` of the stress balance, `load_last` of the bed, `enthalpy_in`,
+`age_in`, `W_in`, `W_till_in`); `ic` equations in `eqice.esm` give them to the states.
 
 ## Steps (`steps.csv`)
 

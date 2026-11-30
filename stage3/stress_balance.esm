@@ -21,72 +21,72 @@
       "operator_imports": [{"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}],
       "variables": {
         "u_adv": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Advective velocity, x component, stored after the SSA solve (map stress_balance, from ssa.u_pp).",
+          "description": "Advective velocity, x component, stored after the SSA solve (map stress_balance, from ssa.u_pp). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "v_adv": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Advective velocity, y component (from ssa.v_pp).",
+          "description": "Advective velocity, y component (from ssa.v_pp). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "q_x": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m^2/s",
           "default": 0.0,
-          "description": "SIA diffusive flux through the east face (from sia.q_x).",
+          "description": "SIA diffusive flux through the east face (from sia.q_x). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "q_y": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m^2/s",
           "default": 0.0,
-          "description": "SIA diffusive flux through the north face (from sia.q_y).",
+          "description": "SIA diffusive flux through the north face (from sia.q_y). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "D_max": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m^2/s",
           "default": 0.0,
-          "description": "Largest SIA diffusivity (from sia.D_max)."
+          "description": "Largest SIA diffusivity (from sia.D_max). Stored: a state without tendency that only a map changes."
         },
         "F_b": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "W/m^2",
           "default": 0.0,
-          "description": "Basal frictional heating (from ssa.F_b).",
+          "description": "Basal frictional heating (from ssa.F_b). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "u3": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "3-D ice velocity, x component (from sia.u3), stored after the SSA solve.",
+          "description": "3-D ice velocity, x component (from sia.u3), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y", "zlev"]
         },
         "v3": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "3-D ice velocity, y component (from sia.v3), stored after the SSA solve.",
+          "description": "3-D ice velocity, y component (from sia.v3), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y", "zlev"]
         },
         "w3": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Vertical ice velocity (from sia.w3), stored after the SSA solve.",
+          "description": "Vertical ice velocity (from sia.w3), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y", "zlev"]
         },
         "sigma": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "W/m^3",
           "default": 0.0,
-          "description": "Volumetric strain heating (from sia.strain_heating), stored after the SSA solve.",
+          "description": "Volumetric strain heating (from sia.strain_heating), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y", "zlev"]
         },
         "mask": {
@@ -139,6 +139,16 @@
         }
       },
       "equations": [
+        {"lhs": {"op": "D", "args": ["u_adv"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["v_adv"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["q_x"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["q_y"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["D_max"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["F_b"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["u3"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["v3"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["w3"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["sigma"], "wrt": "t"}, "rhs": 0.0},
         {
           "lhs": "cfl_3d",
           "rhs": {

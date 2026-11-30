@@ -35,10 +35,10 @@
           "shape": ["x", "y"]
         },
         "uplift": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Bed uplift rate of the last update.",
+          "description": "Bed uplift rate of the last update. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "load_acc": {
@@ -127,6 +127,7 @@
           "lhs": {"op": "D", "args": ["load_last"], "wrt": "t"},
           "rhs": 0.0
         },
+        {"lhs": {"op": "D", "args": ["uplift"], "wrt": "t"}, "rhs": 0.0},
         {
           "lhs": "load",
           "rhs": {

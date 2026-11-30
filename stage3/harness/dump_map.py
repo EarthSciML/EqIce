@@ -45,3 +45,36 @@ SOURCE_INPUTS = {
     "sources.bmelt": (cs("stress_balance"), "bmelt"),
 }
 SOURCE_OUTPUTS = {"sources.H": (cs("geometry"), "H_out")}
+
+# Inputs of the energy and age step of step n (the stress-balance fields the C++ energy step received)
+ENERGY_INPUTS = {
+    "energy.E": (nc(EN), "enthalpy_in"),
+    "energy.H": (nc(EN), "thk"),
+    "energy.mask": (nc(EN), "mask"),
+    "energy.u3": (nc(EN), "uvel"), "energy.v3": (nc(EN), "vvel"), "energy.w3": (nc(EN), "wvel_rel"),
+    "energy.sigma": (nc(EN), "strain_heating"),
+    "energy.F_b": (nc(EN), "bfrict"),
+    "energy.q_geo": (nc(EN), "heat_flux_from_bedrock"),
+    "energy.T_surface": (nc(EN), "ice_surface_temp"),
+    "energy.W_till": (cs("basal_strength"), "W_till"),
+    "age.age": (nc("age/inputs_step{n}.nc"), "age_in"),
+    "age.H": (nc("age/inputs_step{n}.nc"), "thk"),
+    "age.u3": (nc("age/inputs_step{n}.nc"), "uvel"), "age.v3": (nc("age/inputs_step{n}.nc"), "vvel"),
+    "age.w3": (nc("age/inputs_step{n}.nc"), "wvel_rel"),
+}
+ENERGY_OUTPUTS = {
+    "energy.E": (nc(EN), "enthalpy"),
+    "age.age": (nc("age/inputs_step{n}.nc"), "age"),
+}
+# Inputs of the hydrology update of step n
+HYDROLOGY_INPUTS = {
+    "hydrology.W": (cs("hydrology"), "W_in"),
+    "hydrology.W_till": (cs("hydrology"), "W_till_in"),
+    "hydrology.H": (cs("geometry"), "H_out"),
+    "hydrology.mask": (cs("geometry"), "mask"),
+    "hydrology.bmelt": (cs("stress_balance"), "bmelt"),
+}
+HYDROLOGY_OUTPUTS = {
+    "hydrology.W": (cs("hydrology"), "W_out"),
+    "hydrology.W_till": (cs("hydrology"), "W_till_out"),
+}

@@ -8,7 +8,7 @@ run config; it is planned with EarthSciIntegrator's Rust planner (plan_one) and 
 runtime (run_plan). Comparisons skip a border of the window, whose periodic wrap is not the grid's.
 
 usage: python3 stage.py <stage> <step> <i0> <j0> <N> <run dir> [border]
-  stages: sia_flow, source, ssa
+  stages: sia_flow, source, ssa, energy_age, hydrology (the last two need maps: EarthSciIntegrator m4b-maps-limits)
 Nothing here runs at Test F scale unless N = 31 is asked for.
 """
 import json
@@ -25,11 +25,12 @@ sys.path.insert(0, HERE)
 import dumps        # noqa: E402
 import dump_map     # noqa: E402
 
-TARGET = os.environ.get("EQICE_ESI_TARGET", "/scratch.local/ctessum/eqice-rw-target/release/examples")
+TARGET = os.environ.get("EQICE_ESI_TARGET", "/scratch.local/ctessum/eqice-rw-target-maps/release/examples")
 DT = 31536000.0
 
 COMPONENTS = {"ssa": ("ssa.esm", "SSA"), "sia": ("sia.esm", "SIA"), "geometry": ("geometry.esm", "Geometry"),
-              "sources": ("mass_sources.esm", "MassSources")}
+              "sources": ("mass_sources.esm", "MassSources"), "energy": ("energy.esm", "Enthalpy"), "age": ("age.esm", "Age"),
+              "hydrology": ("hydrology.esm", "Routing")}
 
 
 def vm(a, b):
@@ -54,6 +55,33 @@ STAGES = {
         "operators": {"source": {"select": {"components": ["sources"]}, "bind_dt": {"sources.dt": "leaf"}}},
         "schedule": {"leaf": "source", "alg": "ForwardEuler", "dt": "step"},
         "border": 0,
+    },
+    "energy_age": {
+        "mounts": ["energy", "age"],
+        "couplings": [],
+        "inputs": dump_map.ENERGY_INPUTS, "outputs": dump_map.ENERGY_OUTPUTS,
+        "operators": {"energy": {"select": {"components": ["energy"]}}, "age": {"select": {"components": ["age"]}},
+                      "energy_boundary": {"map": {"energy.E": "energy.E_bc", "energy.temperate": "energy.temperate_now",
+                                                  "energy.lambda_b": "energy.lambda_now", "energy.basal_bc": "energy.basal_bc_now",
+                                                  "age.age": "age.age_bc"}},
+                      "energy_post": {"map": {"energy.E": "energy.E_post", "energy.bmelt": "energy.bmelt_new"}, "bind_dt": {"energy.dt": "node"}}},
+        "schedule": {"sequence": [{"map": "energy_boundary"},
+                                  {"leaf": ["age", "energy"], "alg": "IMEXEuler", "imex": {"implicit": ["column", "pointwise"], "explicit": ["stencil"]},
+                                   "implicit_solve": "linearized", "dt": "accumulated"},
+                                  {"map": "energy_post"}]},
+        "border": 1,
+        "layers": 61,
+        "print": ["energy.bmelt"],
+    },
+    "hydrology": {
+        "mounts": ["hydrology"],
+        "couplings": [],
+        "inputs": dump_map.HYDROLOGY_INPUTS, "outputs": dump_map.HYDROLOGY_OUTPUTS,
+        "operators": {"hydrology": {"select": {"components": ["hydrology"]}, "bind_dt": {"hydrology.dt": "leaf"}},
+                      "hydrology_clip": {"map": {"hydrology.W": "hydrology.W_bounded", "hydrology.W_till": "hydrology.W_till_bounded"}}},
+        "schedule": {"subcycle": {"sequence": [{"leaf": "hydrology", "alg": "ForwardEuler", "dt": "step"}, {"map": "hydrology_clip"}]},
+                     "limits": ["hydrology.cfl", "hydrology.diffusive", {"max": "365 day"}]},
+        "border": 4,
     },
     "ssa": {
         "mounts": ["ssa"],
@@ -147,7 +175,8 @@ def run(name, n, i0, j0, N, out, border=None):
     for line in r.stdout.splitlines():
         m = re.match(r"^(\S+) = \[(.*)\]$", line)
         if m:
-            got[m.group(1)] = np.array([float(x) for x in m.group(2).split(",")]).reshape((N, N), order="F")
+            a = np.array([float(x) for x in m.group(2).split(",")])
+            got[m.group(1)] = a.reshape((N, N) if a.size == N * N else (N, N, a.size // (N * N)), order="F")
     for line in r.stdout.splitlines():
         if not re.match(r"^(\S+) = \[", line):
             print(line[:400])
@@ -155,12 +184,14 @@ def run(name, n, i0, j0, N, out, border=None):
     for var, (src, field) in st["outputs"].items():
         ref = window(read_field(src, field, n), i0, j0, N)
         a, b = got[var], ref
-        sl = (slice(border, N - border), slice(border, N - border))
+        sl = (slice(border, N - border), slice(border, N - border)) + ((slice(None),) if a.ndim == 3 else ())
         err = np.abs(a[sl] - b[sl])
         rel = err / np.maximum(np.abs(b[sl]), 1e-300)
         k = np.unravel_index(np.argmax(err), err.shape)
         worst[var] = (float(err.max()), float(rel.max()))
-        print(f"{var} vs {field}: max |diff| {err.max():.3e} (cell {k[0] + border + i0},{k[1] + border + j0} C++), max rel {rel.max():.3e}, "
+        scale = np.abs(b[sl]).max()
+        print(f"{var} vs {field}: max |diff| {err.max():.3e} (C++ cell {k[0] + border + i0},{k[1] + border + j0}{', level ' + str(k[2]) if len(k) > 2 else ''}), "
+              f"relative to max |{field}| {scale:.3e}: {err.max() / scale if scale else 0:.3e}, max pointwise rel {rel.max():.3e}, "
               f"over {err.size} cells")
     for var in st.get("print", []):
         if var in got:

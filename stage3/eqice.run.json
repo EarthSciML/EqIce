@@ -21,17 +21,26 @@
         ]
       }
     },
-    "energy": {
+    "thermal_columns": {
       "select": {
         "components": [
-          "energy"
+          "energy",
+          "age"
+        ],
+        "locality": [
+          "column",
+          "pointwise"
         ]
       }
     },
-    "age": {
+    "thermal_advection": {
       "select": {
         "components": [
+          "energy",
           "age"
+        ],
+        "locality": [
+          "stencil"
         ]
       }
     },
@@ -197,21 +206,23 @@
       },
       {
         "leaf": [
-          "age",
-          "energy"
+          "thermal_columns",
+          "thermal_advection"
         ],
         "alg": "IMEXEuler",
         "imex": {
           "implicit": [
-            "column",
-            "pointwise"
+            "thermal_columns"
           ],
           "explicit": [
-            "stencil"
+            "thermal_advection"
           ]
         },
         "implicit_solve": "linearized",
-        "dt": "accumulated"
+        "dt": "accumulated",
+        "linsolve": {
+          "banded": {}
+        }
       },
       {
         "map": "energy_post"

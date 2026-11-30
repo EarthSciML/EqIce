@@ -32,10 +32,10 @@
           "shape": ["x", "y"]
         },
         "Href": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m",
           "default": 0.0,
-          "description": "Area-specific ice volume of partially filled cells (part-grid). Only the part-grid fill changes it, which is not modelled yet (QUESTIONS.md Q6), so it stays 0 on Test F; enforce_consistency folds it into H.",
+          "description": "Area-specific ice volume of partially filled cells (part-grid). Only the part-grid fill changes it, which is not modelled yet (QUESTIONS.md Q6), so it stays 0 on Test F; enforce_consistency folds it into H. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "topg": {
@@ -290,6 +290,7 @@
         }
       },
       "equations": [
+        {"lhs": {"op": "D", "args": ["Href"], "wrt": "t"}, "rhs": 0.0},
         {
           "lhs": "mask",
           "rhs": {

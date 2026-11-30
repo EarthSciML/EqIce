@@ -33,31 +33,31 @@
           "shape": ["x", "y", "zlev"]
         },
         "bmelt": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Basal melt rate of grounded ice from the last energy step, set by the energy_post map (EnthalpyModel::update_impl).",
+          "description": "Basal melt rate of grounded ice from the last energy step, set by the energy_post map (EnthalpyModel::update_impl). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "temperate": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "1",
           "default": 0.0,
-          "description": "1 where the level was temperate (E >= E_s) at the start of the energy step, set by the energy_boundary map; selects the temperate conductivity as PISM's assemble_R does from the old enthalpy.",
+          "description": "1 where the level was temperate (E >= E_s) at the start of the energy step, set by the energy_boundary map; selects the temperate conductivity as PISM's assemble_R does from the old enthalpy. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y", "zlev"]
         },
         "lambda_b": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "1",
           "default": 1.0,
-          "description": "BOMBPROOF upwinding parameter of the column at the start of the energy step (enthSystemCtx::compute_lambda), set by the energy_boundary map.",
+          "description": "BOMBPROOF upwinding parameter of the column at the start of the energy step (enthSystemCtx::compute_lambda), set by the energy_boundary map. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "basal_bc": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "1",
           "default": 0.0,
-          "description": "Basal boundary condition chosen at the start of the step, set by the energy_boundary map: 0 heat flux q_geo + F_b, 1 zero heat flux, 2 Dirichlet (floating base or a wet temperate base under cold ice).",
+          "description": "Basal boundary condition chosen at the start of the step, set by the energy_boundary map: 0 heat flux q_geo + F_b, 1 zero heat flux, 2 Dirichlet (floating base or a wet temperate base under cold ice). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "H": {
@@ -449,6 +449,10 @@
         }
       },
       "equations": [
+        {"lhs": {"op": "D", "args": ["bmelt"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["temperate"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["lambda_b"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["basal_bc"], "wrt": "t"}, "rhs": 0.0},
         {
           "lhs": "z",
           "rhs": {

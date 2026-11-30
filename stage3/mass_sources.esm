@@ -49,10 +49,10 @@
           "shape": ["x", "y"]
         },
         "bmelt": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Combined basal melt rate of the step, stored by the basal_melt map at its start (IceModel::combine_basal_melt_rate).",
+          "description": "Combined basal melt rate of the step, stored by the basal_melt map at its start (IceModel::combine_basal_melt_rate). Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "bmelt_grounded": {
@@ -101,6 +101,7 @@
         }
       },
       "equations": [
+        {"lhs": {"op": "D", "args": ["bmelt"], "wrt": "t"}, "rhs": 0.0},
         {
           "lhs": "bmelt_combined",
           "rhs": {
