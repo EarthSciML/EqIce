@@ -87,11 +87,8 @@ STAGES = {
         "mounts": ["ssa"],
         "couplings": [],
         "inputs": dump_map.SSA_INPUTS, "outputs": {},
-        "operators": {"ssa": {"select": {"components": ["ssa"]}}},
-        "schedule": {"id": "ssa_solve", "solve": "ssa", "unknowns": ["ssa.u", "ssa.v"],
-                     "method": {"picard": {"freeze": ["ssa.nuH", "ssa.beta"]},
-                                "converged": {"rel_change": "ssa.nuH", "tol": 1e-4}, "maxiter": 300},
-                     "warm_start": "previous"},
+        "operators": "from_run_config:ssa",
+        "schedule": "from_run_config:node:ssa_solve",
         "border": 0,
         "print": ["ssa.u", "ssa.v"],
     },
@@ -122,7 +119,10 @@ def from_run_config(st):
     if isinstance(st["operators"], str):
         names = st["operators"].split(":", 1)[1].split(",")
         st["operators"] = {k: rc["operators"][k] for k in names}
-    if isinstance(st["schedule"], str):
+    if isinstance(st["schedule"], str) and ":node:" in st["schedule"]:
+        nid = st["schedule"].split(":node:", 1)[1]
+        st["schedule"] = next(n for n in rc["schedule"]["sequence"] if n.get("id") == nid)
+    elif isinstance(st["schedule"], str):
         a, b = st["schedule"].split(":", 1)[1].split("..")
         seq = rc["schedule"]["sequence"]
         ia = next(i for i, n in enumerate(seq) if n.get("map") == a)
