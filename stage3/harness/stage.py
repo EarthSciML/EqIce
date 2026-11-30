@@ -60,20 +60,9 @@ STAGES = {
         "mounts": ["energy", "age"],
         "couplings": [],
         "inputs": dump_map.ENERGY_INPUTS, "outputs": dump_map.ENERGY_OUTPUTS,
-        "operators": {"thermal_columns": {"select": {"components": ["energy", "age"], "locality": ["column", "pointwise"]}},
-                      "thermal_advection": {"select": {"components": ["energy", "age"], "locality": ["stencil"]}},
-                      "energy_boundary": {"map": {"energy.E": "energy.E_bc", "energy.temperate": "energy.temperate_now",
-                                                  "energy.lambda_b": "energy.lambda_now", "energy.basal_bc": "energy.basal_bc_now",
-                                                  "age.age": "age.age_bc"}},
-                      "energy_post": {"map": {"energy.E": "energy.E_post", "energy.bmelt": "energy.bmelt_new"}, "bind_dt": {"energy.dt": "node"}}},
-        "schedule": {"sequence": [{"map": "energy_boundary"},
-                                  {"leaf": ["thermal_columns", "thermal_advection"], "alg": "IMEXEuler",
-                                   "imex": {"implicit": ["thermal_columns"], "explicit": ["thermal_advection"]},
-                                   "implicit_solve": "linearized", "linsolve": {"banded": {}}, "dt": "accumulated"},
-                                  {"map": "energy_post"}]},
+        "operators": "from_run_config:thermal_columns,thermal_explicit,energy_boundary,energy_post",
+        "schedule": "from_run_config:energy_boundary..energy_post",
         "border": 1,
-        "layers": 61,
-        "print": ["energy.bmelt"],
     },
     "hydrology": {
         "mounts": ["hydrology"],
@@ -117,8 +106,25 @@ def absolute_refs(doc):
     return doc
 
 
+def from_run_config(st):
+    """Stages that run a stretch of eqice.run.json take its operators and schedule nodes as they are."""
+    rc = json.load(open(os.path.join(STAGE3, "eqice.run.json")))
+    st = dict(st)
+    if isinstance(st["operators"], str):
+        names = st["operators"].split(":", 1)[1].split(",")
+        st["operators"] = {k: rc["operators"][k] for k in names}
+    if isinstance(st["schedule"], str):
+        a, b = st["schedule"].split(":", 1)[1].split("..")
+        seq = rc["schedule"]["sequence"]
+        ia = next(i for i, n in enumerate(seq) if n.get("map") == a)
+        ib = next(i for i, n in enumerate(seq) if n.get("map") == b)
+        st["schedule"] = {"sequence": seq[ia:ib + 1]}
+    st["axes"] = rc["axes"]
+    return st
+
+
 def materialize(name, n, i0, j0, N, out):
-    st = STAGES[name]
+    st = from_run_config(STAGES[name])
     os.makedirs(out, exist_ok=True)
     values = {}
     for var, (src, field) in st["inputs"].items():
@@ -138,19 +144,23 @@ def materialize(name, n, i0, j0, N, out):
                 V[v]["default"] = a.tolist()
         path = os.path.join(out, f)
         json.dump(doc, open(path, "w"))
-        models[comp] = {"ref": path, "model": mname, "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}}
+        b = {"NX": "NX", "NY": "NY", "NZ": "NZ"}
+        if "NZF" in doc.get("metaparameters", {}):
+            b["NZF"] = "NZF"
+        models[comp] = {"ref": path, "model": mname, "bindings": b}
     wrapper = {
         "esm": "2.6.0",
         "metadata": {"name": f"eqice_stage_{name}", "description": f"Test F stage {name}, step {n}, window ({i0}, {j0}) + {N}."},
         "metaparameters": {"NX": {"type": "integer", "default": N}, "NY": {"type": "integer", "default": N},
-                           "NZ": {"type": "integer", "default": 61}},
+                           "NZ": {"type": "integer", "default": 61}, "NZF": {"type": "integer", "default": 62}},
         "index_sets": {"x": {"kind": "interval", "size": "NX"}, "y": {"kind": "interval", "size": "NY"},
-                       "zlev": {"kind": "interval", "size": "NZ"}, "face": {"kind": "interval", "size": 2}},
+                       "zlev": {"kind": "interval", "size": "NZ"}, "face": {"kind": "interval", "size": 2},
+                       "lev_f": {"kind": "interval", "size": "NZF"}},
         "models": models,
         "coupling": st["couplings"],
     }
     json.dump(wrapper, open(os.path.join(out, "stage.esm"), "w"), indent=1)
-    rc = {"esm_integrator": "0.1.0", "model": "stage.esm", "axes": {"horizontal": ["x", "y"], "vertical": "zlev"},
+    rc = {"esm_integrator": "0.1.0", "model": "stage.esm", "axes": st.get("axes", {"horizontal": ["x", "y"], "vertical": "zlev"}),
           "time": {"start": 0, "duration": DT}, "operators": st["operators"], "schedule": st["schedule"],
           "step": {"dt": DT}}
     json.dump(rc, open(os.path.join(out, "stage.run.json"), "w"), indent=1)
@@ -158,7 +168,7 @@ def materialize(name, n, i0, j0, N, out):
 
 
 def run(name, n, i0, j0, N, out, border=None):
-    st = STAGES[name]
+    st = from_run_config(STAGES[name])
     border = st["border"] if border is None else border
     materialize(name, n, i0, j0, N, out)
     plan = os.path.join(out, "plan")

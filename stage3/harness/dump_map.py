@@ -65,6 +65,7 @@ ENERGY_INPUTS = {
 ENERGY_OUTPUTS = {
     "energy.E": (nc(EN), "enthalpy"),
     "age.age": (nc("age/inputs_step{n}.nc"), "age"),
+    "energy.bmelt": (cs("energy", "energy/basal_melt_rate.csv"), "basal_melt_rate"),
 }
 # Inputs of the hydrology update of step n
 HYDROLOGY_INPUTS = {

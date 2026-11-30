@@ -2,62 +2,132 @@
   "esm": "2.6.0",
   "metadata": {
     "name": "energy",
-    "description": "PISM's enthalpy model (stage 3 of the eqice project) on the storage levels: the column problem of enthSystemCtx (conduction with the cold/temperate conductivity switch, BOMBPROOF vertical advection, the basal heat-flux or Dirichlet condition, the surface Dirichlet condition) as the column summand of dE/dt, horizontal advection as the stencil summand, strain heating as a pointwise summand. The coefficients PISM takes from the old enthalpy (temperate levels, lambda, the basal condition) are stored by the energy_boundary map at the start of the step, which also sets the Dirichlet rows, so an IMEX Euler leaf with the column terms implicit and implicit_solve linearized solves PISM's tridiagonal system exactly; the energy_post map then caps, drains and limits the enthalpy and computes the basal melt rate (EnthalpyModel::update_impl), reading dt. Differences from PISM: the 61 storage levels instead of PISM's 62-level fine grid (bugs.md #12; QUESTIONS.md Q1), and the explicit terms read neighbour values already set by the energy_boundary map. Reference implementation: PISM v2.3.2 (stage1/pism/src/energy/enthSystem.cc, EnthalpyModel.cc, EnergyModel.cc, DrainageCalculator.cc).",
+    "description": "PISM's enthalpy model (stage 3 of the eqice project). The state is the enthalpy E on the 61 storage levels; each step is solved on PISM's fine levels (62 on Test F, bugs.md #12) through a working field E_f, as enthSystemCtx does: the energy_boundary map interpolates E and the stress-balance fields to the fine levels (ColumnInterpolation, column_interpolation.esm), sets the Dirichlet rows, and stores the coefficients PISM takes from the old enthalpy (temperate levels, lambda, the basal condition) and the neighbour profiles of the horizontal advection; the column problem (conduction with the cold/temperate switch, BOMBPROOF vertical advection, Neumann or Dirichlet base, surface Dirichlet) is the column summand of dE_f/dt and the horizontal advection and strain heating are pointwise summands read at the old state, so an IMEX Euler leaf with the column terms implicit (linearized) and the others explicit solves PISM's tridiagonal system; energy_post caps, drains and bounds the fine enthalpy, computes the basal melt rate, and interpolates back to E (EnthalpyModel::update_impl, reading dt). Reference implementation: PISM v2.3.2 (stage1/pism/src/energy/enthSystem.cc, EnthalpyModel.cc, EnergyModel.cc, DrainageCalculator.cc; util/ColumnSystem.cc, ColumnInterpolation.cc).",
     "license": "GPL-3.0-or-later",
     "tags": ["eqice:stage3", "pism:energy"]
   },
   "metaparameters": {
     "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
     "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
-    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."},
+    "NZF": {
+      "type": "integer",
+      "default": 62,
+      "description": "Number of fine levels of PISM's column solves, ceil(Lz/dz) + 1 (62 on Test F, bugs.md #12)."
+    }
   },
   "index_sets": {
     "x": {"kind": "interval", "size": "NX"},
     "y": {"kind": "interval", "size": "NY"},
-    "zlev": {"kind": "interval", "size": "NZ"}
+    "zlev": {"kind": "interval", "size": "NZ"},
+    "lev_f": {"kind": "interval", "size": "NZF"}
   },
   "models": {
     "Enthalpy": {
       "operator_imports": [
         {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
         {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}},
+        {"ref": "./column_interpolation.esm"},
         {"ref": "../stage2/ice_rheology_templates.esm"},
-        {"ref": "../stage2/energy_templates.esm"}
+        {"ref": "../stage2/energy_templates.esm", "bindings": {"Mz": "NZ", "Mz_fine": "NZF"}}
       ],
       "variables": {
         "E": {
           "type": "unknown",
           "units": "J/kg",
           "default": 0.0,
-          "description": "Ice enthalpy on the storage levels (QUESTIONS.md Q1: the column problem is solved on these 61 levels, where PISM interpolates to a 62-level fine grid, bugs.md #12).",
+          "description": "Ice enthalpy on the 61 storage levels, PISM's state: the energy_post map writes the step's result back to it from the fine levels. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y", "zlev"]
         },
-        "bmelt": {
+        "E_f": {
+          "type": "unknown",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Enthalpy on PISM's fine levels during the column step: set from E by the energy_boundary map (coarse_to_fine, with the Dirichlet rows), advanced by the column step, read back to E by energy_post (QUESTIONS.md Q1).",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_fe": {
+          "type": "unknown",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Enthalpy of the east neighbour column on this column's fine levels (coarse_to_fine with this column's top level), set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_fw": {
+          "type": "unknown",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Enthalpy of the west neighbour column on this column's fine levels (coarse_to_fine with this column's top level), set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_fn": {
+          "type": "unknown",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Enthalpy of the north neighbour column on this column's fine levels (coarse_to_fine with this column's top level), set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_fs": {
+          "type": "unknown",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Enthalpy of the south neighbour column on this column's fine levels (coarse_to_fine with this column's top level), set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "u_f": {
           "type": "unknown",
           "units": "m/s",
           "default": 0.0,
-          "description": "Basal melt rate of grounded ice from the last energy step, set by the energy_post map (EnthalpyModel::update_impl). Stored: a state without tendency that only a map changes.",
-          "shape": ["x", "y"]
+          "description": "The x velocity on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "v_f": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "The y velocity on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "w_f": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "The vertical velocity, 0 in a marginal column on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "sigma_f": {
+          "type": "unknown",
+          "units": "W/m^3",
+          "default": 0.0,
+          "description": "The strain heating on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
         },
         "temperate": {
           "type": "unknown",
           "units": "1",
           "default": 0.0,
-          "description": "1 where the level was temperate (E >= E_s) at the start of the energy step, set by the energy_boundary map; selects the temperate conductivity as PISM's assemble_R does from the old enthalpy. Stored: a state without tendency that only a map changes.",
-          "shape": ["x", "y", "zlev"]
+          "description": "1 where the fine level was temperate (E >= E_s) at the start of the step, set by energy_boundary; selects the temperate conductivity as assemble_R does from the old enthalpy. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
         },
         "lambda_b": {
           "type": "unknown",
           "units": "1",
           "default": 1.0,
-          "description": "BOMBPROOF upwinding parameter of the column at the start of the energy step (enthSystemCtx::compute_lambda), set by the energy_boundary map. Stored: a state without tendency that only a map changes.",
+          "description": "BOMBPROOF upwinding parameter of the column at the start of the step (compute_lambda), set by energy_boundary. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "basal_bc": {
           "type": "unknown",
           "units": "1",
           "default": 0.0,
-          "description": "Basal boundary condition chosen at the start of the step, set by the energy_boundary map: 0 heat flux q_geo + F_b, 1 zero heat flux, 2 Dirichlet (floating base or a wet temperate base under cold ice). Stored: a state without tendency that only a map changes.",
+          "description": "Basal condition chosen at the start of the step, set by energy_boundary: 0 heat flux q_geo + F_b, 1 zero heat flux, 2 Dirichlet. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "bmelt": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Basal melt rate of grounded ice from the last energy step, set by energy_post. Stored: a state without tendency that only a map changes.",
           "shape": ["x", "y"]
         },
         "H": {
@@ -113,7 +183,7 @@
           "type": "parameter",
           "units": "W/m^2",
           "default": 0.042,
-          "description": "Heat flux into the ice base from the bedrock (BTU_Minimal: the geothermal flux, bootstrapping.defaults.geothermal_flux).",
+          "description": "Heat flux into the ice base from the bedrock (BTU_Minimal: the geothermal flux).",
           "shape": ["x", "y"]
         },
         "T_surface": {
@@ -167,12 +237,6 @@
           "default": 31536000.0,
           "description": "Length of the step being taken; the run config binds it (bind_dt)."
         },
-        "dz": {
-          "type": "parameter",
-          "units": "m",
-          "default": 66.66666666666667,
-          "description": "Storage-level spacing Lz/(Mz - 1)."
-        },
         "c_ice": {
           "type": "parameter",
           "units": "J/(kg*K)",
@@ -189,7 +253,7 @@
           "type": "parameter",
           "units": "1",
           "default": 0.1,
-          "description": "Temperate-ice conductivity ratio (energy.enthalpy.temperate_ice_thermal_conductivity_ratio)."
+          "description": "Temperate-ice conductivity ratio."
         },
         "T_0": {
           "type": "parameter",
@@ -225,25 +289,25 @@
           "type": "parameter",
           "units": "m",
           "default": 100.0,
-          "description": "Margin thickness limit (energy.margin_ice_thickness_limit): a column with a thinner neighbour is marginal."
+          "description": "Margin thickness limit (energy.margin_ice_thickness_limit)."
         },
         "OM1": {
           "type": "parameter",
           "units": "1",
           "default": 0.01,
-          "description": "Drainage target water fraction (energy.drainage_target_water_fraction)."
+          "description": "Drainage target water fraction."
         },
         "DR3": {
           "type": "parameter",
           "units": "1/s",
           "default": 1.58443823077064e-09,
-          "description": "Maximum drainage rate (energy.drainage_maximum_rate)."
+          "description": "Maximum drainage rate."
         },
         "bulge_max": {
           "type": "parameter",
           "units": "J/kg",
           "default": 60270.0,
-          "description": "Largest cold bulge below the surface enthalpy (energy.enthalpy.cold_bulge_max)."
+          "description": "Largest cold bulge below the surface enthalpy."
         },
         "w_eps": {
           "type": "parameter",
@@ -251,34 +315,77 @@
           "default": 3.1688764640818494e-14,
           "description": "Speed added to |w| in the BOMBPROOF parameter, 1e-6 m/yr (Julian year)."
         },
+        "Lz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 4000.0,
+          "description": "Height of the computational box (grid.Lz)."
+        },
+        "dz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 66.66666666666667,
+          "description": "Storage-level spacing Lz/(Mz - 1)."
+        },
+        "dz_f": {
+          "type": "parameter",
+          "units": "m",
+          "default": 65.57377049180327,
+          "description": "Fine-level spacing Lz/(Mz_fine - 1) (columnSystemCtx::init_fine_grid)."
+        },
         "z": {
           "type": "unknown",
           "units": "m",
-          "description": "Height of the storage levels above the base, (k - 1) dz.",
+          "description": "Storage levels k dz, the top one exactly Lz (compute_vertical_levels).",
+          "shape": ["zlev"]
+        },
+        "z_f": {"type": "unknown", "units": "m", "description": "Fine levels k dz_f.", "shape": ["lev_f"]},
+        "m_c2f": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Storage level (1-based) at or below each fine level (init_interpolation_indexes).",
+          "shape": ["lev_f"]
+        },
+        "w_c2f": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the storage level above in coarse_to_fine_linear (0 at the top).",
+          "shape": ["lev_f"]
+        },
+        "m_f2c": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Fine level (1-based) at or below each storage level.",
+          "shape": ["zlev"]
+        },
+        "w_f2c": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the fine level above in fine_to_coarse.",
           "shape": ["zlev"]
         },
         "K": {
           "type": "unknown",
           "units": "1",
-          "description": "Index (1-based) of the top level inside the ice, the number of levels with z <= H (PISM's ks + 1); 1 for an ice-free column.",
+          "description": "Fine level (1-based) of the top of the ice, floor(H/dz_f) + 1 capped at the top (columnSystemCtx::init_column, ks + 1); 1 for an ice-free column.",
           "shape": ["x", "y"]
         },
         "E_s": {
           "type": "unknown",
           "units": "J/kg",
-          "description": "Cold-temperate transition enthalpy c (T_m(p) - T_0) at each level in the ice, at atmospheric pressure above (compute_enthalpy_CTS, surface.pressure = 0).",
-          "shape": ["x", "y", "zlev"]
+          "description": "Cold-temperate transition enthalpy on the fine levels in the ice, at atmospheric pressure above (compute_enthalpy_CTS).",
+          "shape": ["x", "y", "lev_f"]
         },
         "E_top": {
           "type": "unknown",
           "units": "J/kg",
-          "description": "Enthalpy of the top ice level and above: enthalpy_permissive(T_surface, 0, p) at the top level (EnthalpyModel::update_impl, Enth_ks).",
+          "description": "Enthalpy of the top fine ice level and above, enthalpy_permissive(T_surface, 0, p) at depth H - ks dz_f (Enth_ks).",
           "shape": ["x", "y"]
         },
         "E_shelf": {
           "type": "unknown",
           "units": "J/kg",
-          "description": "Basal enthalpy of floating ice: enthalpy_permissive(T_shelf, 0, rho g H).",
+          "description": "Basal enthalpy of floating ice.",
           "shape": ["x", "y"]
         },
         "H_e": {"type": "unknown", "units": "m", "description": "H of the east neighbour.", "shape": ["x", "y"]},
@@ -312,25 +419,98 @@
         "marginal": {
           "type": "unknown",
           "units": "1",
-          "description": "1 where any of the eight neighbours is thinner than margin (EnergyModel marginal(); the cell itself does not count). Vertical and horizontal advection and strain heating are left out there (energy.margin_exclude_*).",
+          "description": "1 where any of the eight neighbours is thinner than margin (EnergyModel marginal()).",
           "shape": ["x", "y"]
         },
-        "w": {
+        "ocean": {"type": "unknown", "units": "1", "description": "1 where the cell is ocean.", "shape": ["x", "y"]},
+        "E_c2f": {
           "type": "unknown",
-          "units": "m/s",
-          "description": "Vertical velocity the column problem uses: w3, or 0 in a marginal column.",
+          "units": "J/kg",
+          "description": "The storage enthalpy on the fine levels (enthSystemCtx::init, coarse_to_fine).",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_nb_e": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the east neighbour.",
           "shape": ["x", "y", "zlev"]
         },
-        "ocean": {
+        "E_fe_now": {
           "type": "unknown",
-          "units": "1",
-          "description": "1 where the cell is ocean (floating ice or ice-free ocean).",
-          "shape": ["x", "y"]
+          "units": "J/kg",
+          "description": "The east neighbour's enthalpy on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_nb_w": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the west neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "E_fw_now": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "The west neighbour's enthalpy on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_nb_n": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the north neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "E_fn_now": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "The north neighbour's enthalpy on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_nb_s": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the south neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "E_fs_now": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "The south neighbour's enthalpy on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "u_f_now": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u3 on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "v_f_now": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v3 on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "w_f_now": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "w3 on the fine levels, 0 in a marginal column (energy.margin_exclude_vertical_advection).",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "w_f_c2f": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "w3 on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "sigma_f_now": {
+          "type": "unknown",
+          "units": "W/m^3",
+          "description": "Strain heating on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
         },
         "basal_bc_now": {
           "type": "unknown",
           "units": "1",
-          "description": "Basal condition from the current enthalpy: 2 (Dirichlet) for ocean, or for a temperate base on wet till under cold ice; 1 (zero flux) for a temperate base on wet till under temperate ice; 0 (flux q_geo + F_b) otherwise.",
+          "description": "Basal condition from the old enthalpy: 2 for ocean or a temperate base on wet till under cold ice, 1 for a temperate base on wet till under temperate ice, 0 otherwise.",
           "shape": ["x", "y"]
         },
         "E_base_bc": {
@@ -342,117 +522,114 @@
         "temperate_now": {
           "type": "unknown",
           "units": "1",
-          "description": "1 where E >= E_s now.",
-          "shape": ["x", "y", "zlev"]
+          "description": "1 where the old fine enthalpy is at or above E_s.",
+          "shape": ["x", "y", "lev_f"]
         },
         "lambda_now": {
           "type": "unknown",
           "units": "1",
-          "description": "BOMBPROOF parameter from the current enthalpy: 0 if any level up to the top level is temperate (E > E_s), else min(1, min_k 2 k_ice / ((|w| + w_eps) rho c dz)) (compute_lambda).",
+          "description": "BOMBPROOF parameter from the old fine enthalpy: 0 if any level up to the top is temperate (E > E_s), else min(1, min_k 2 k / ((|w| + w_eps) rho c dz_f)).",
           "shape": ["x", "y"]
         },
-        "E_bc": {
+        "E_f_bc": {
           "type": "unknown",
           "units": "J/kg",
-          "description": "Enthalpy with the Dirichlet rows set (source of the energy_boundary map): the whole column at E_top where it is ice-free, the top ice level and above at E_top, the base at E_base_bc where the basal condition is Dirichlet.",
-          "shape": ["x", "y", "zlev"]
+          "description": "Fine enthalpy at the start of the column step (source of energy_boundary): coarse_to_fine of E with the top level and above at E_top, the base at E_base_bc where it is Dirichlet, the whole column at E_top where it is ice-free.",
+          "shape": ["x", "y", "lev_f"]
         },
         "R": {
           "type": "unknown",
           "units": "1/s",
-          "description": "Conductive coefficient per unit time k/(c rho dz^2) at each level, ratio times smaller at levels temperate at the start of the step; the base uses the level above (assemble_R).",
-          "shape": ["x", "y", "zlev"]
+          "description": "Conductive coefficient per unit time k/(c rho dz_f^2), ratio times smaller at levels temperate at the start of the step; the base uses the level above (assemble_R).",
+          "shape": ["x", "y", "lev_f"]
         },
         "solved": {
           "type": "unknown",
           "units": "1",
-          "description": "1 on the rows the column problem solves for (the levels below the top ice level of an ice-covered column, without a Dirichlet base); 0 on Dirichlet rows, above the ice and in ice-free columns.",
-          "shape": ["x", "y", "zlev"]
+          "description": "1 on the fine rows the column problem solves for: below the top ice level of an ice-covered column, without a Dirichlet base.",
+          "shape": ["x", "y", "lev_f"]
         },
         "vertical": {
           "type": "unknown",
           "units": "J/(kg*s)",
-          "description": "Vertical conduction and BOMBPROOF advection of enthalpy, the implicit part of enthSystemCtx::solve divided by the step: on interior rows -(L E_{k-1} + (D - 1) E_k + U E_{k+1}) per unit time, on a Neumann base the same with the ghost level eliminated (set_basal_heat_flux); 0 on rows not solved.",
-          "shape": ["x", "y", "zlev"]
-        },
-        "E_e": {
-          "type": "unknown",
-          "units": "J/kg",
-          "description": "Enthalpy column of the east neighbour.",
-          "shape": ["x", "y", "zlev"]
-        },
-        "E_w": {
-          "type": "unknown",
-          "units": "J/kg",
-          "description": "Enthalpy column of the west neighbour.",
-          "shape": ["x", "y", "zlev"]
-        },
-        "E_n": {
-          "type": "unknown",
-          "units": "J/kg",
-          "description": "Enthalpy column of the north neighbour.",
-          "shape": ["x", "y", "zlev"]
-        },
-        "E_s3": {
-          "type": "unknown",
-          "units": "J/kg",
-          "description": "Enthalpy column of the south neighbour.",
-          "shape": ["x", "y", "zlev"]
+          "description": "Vertical conduction and BOMBPROOF advection, the implicit part of enthSystemCtx::solve per unit time (interior rows, and the Neumann base with the ghost level eliminated); 0 on rows not solved.",
+          "shape": ["x", "y", "lev_f"]
         },
         "horizontal": {
           "type": "unknown",
           "units": "J/(kg*s)",
-          "description": "Horizontal advection of enthalpy, first-order upwind from the neighbour columns (the explicit part of enthSystemCtx::solve); 0 on rows not solved and in marginal columns.",
-          "shape": ["x", "y", "zlev"]
+          "description": "Horizontal advection, first-order upwind from the stored neighbour profiles (explicit in enthSystemCtx::solve); 0 on rows not solved and in marginal columns.",
+          "shape": ["x", "y", "lev_f"]
         },
         "heating": {
           "type": "unknown",
           "units": "J/(kg*s)",
           "description": "Strain heating sigma/rho on the rows solved, except in marginal columns.",
-          "shape": ["x", "y", "zlev"]
+          "shape": ["x", "y", "lev_f"]
         },
         "E_cap": {
           "type": "unknown",
           "units": "J/kg",
-          "description": "Enthalpy capped at E_s + L/2 (liquified ice loses the excess, EnthalpyModel::update_impl).",
-          "shape": ["x", "y", "zlev"]
+          "description": "Fine enthalpy capped at E_s + L/2.",
+          "shape": ["x", "y", "lev_f"]
         },
         "omega": {
           "type": "unknown",
           "units": "1",
           "description": "Water fraction of E_cap.",
-          "shape": ["x", "y", "zlev"]
+          "shape": ["x", "y", "lev_f"]
         },
         "drained": {
           "type": "unknown",
           "units": "1",
           "description": "Water fraction drained in the step: min(D(omega) dt, omega - OM1) where omega > OM1 in temperate ice below the top level (DrainageCalculator).",
-          "shape": ["x", "y", "zlev"]
+          "shape": ["x", "y", "lev_f"]
         },
         "E_drained": {
           "type": "unknown",
           "units": "J/kg",
           "description": "E_cap less the drained water's latent heat, raised to the cold-bulge limit E_top - bulge_max.",
-          "shape": ["x", "y", "zlev"]
+          "shape": ["x", "y", "lev_f"]
         },
-        "E_post": {
+        "E_post_f": {
           "type": "unknown",
           "units": "J/kg",
-          "description": "Enthalpy after the post-processing of the column (source of the energy_post map): E_drained, with the base raised to E_s where the till is wet.",
+          "description": "Fine enthalpy after the post-processing of the column, the base raised to E_s where the till is wet.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "E_post_c": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "E_post_f on the storage levels (fine_to_coarse).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "E_new": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "The step's storage enthalpy (source of energy_post): fine_to_coarse of E_post_f, the whole column E_top where it is ice-free.",
           "shape": ["x", "y", "zlev"]
         },
         "bmelt_new": {
           "type": "unknown",
           "units": "m/s",
-          "description": "Basal melt rate of the step (source of the energy_post map): 0 for ocean and ice-free columns; for grounded ice 0 on a cold dry base, else (F_b + q_geo - upward conductive flux)/(rho L(T_pm)), not negative on dry till; plus the drained water thickness over dt.",
+          "description": "Basal melt rate of the step (source of energy_post): 0 for ocean and ice-free columns; for grounded ice 0 on a cold dry base, else (F_b + q_geo - upward conductive flux)/(rho L(T_pm)), not negative on dry till; plus the drained water over dt.",
           "shape": ["x", "y"]
         }
       },
       "equations": [
-        {"lhs": {"op": "D", "args": ["bmelt"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["E"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["E_fe"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["E_fw"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["E_fn"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["E_fs"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["u_f"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["v_f"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["w_f"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["sigma_f"], "wrt": "t"}, "rhs": 0.0},
         {"lhs": {"op": "D", "args": ["temperate"], "wrt": "t"}, "rhs": 0.0},
         {"lhs": {"op": "D", "args": ["lambda_b"], "wrt": "t"}, "rhs": 0.0},
         {"lhs": {"op": "D", "args": ["basal_bc"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["bmelt"], "wrt": "t"}, "rhs": 0.0},
         {
           "lhs": "z",
           "rhs": {
@@ -460,7 +637,180 @@
             "args": [],
             "output_idx": ["k"],
             "ranges": {"k": {"from": "zlev"}},
-            "expr": {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz"]}
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": ["k", "NZ"]},
+                "Lz",
+                {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "z_f",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "lev_f"}},
+            "expr": {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz_f"]}
+          }
+        },
+        {
+          "lhs": "m_c2f",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "<=", "args": [{"op": "index", "args": ["z_f", "k"]}, {"op": "index", "args": ["z", 1]}]},
+                1.0,
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["z_f", "k"]}, {"op": "index", "args": ["z", "NZ"]}]},
+                    "NZ",
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"l": {"from": "zlev"}},
+                      "expr": {
+                        "op": "ifelse",
+                        "args": [
+                          {"op": "<", "args": [{"op": "index", "args": ["z", "l"]}, {"op": "index", "args": ["z_f", "k"]}]},
+                          1.0,
+                          0.0
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "w_c2f",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["m_c2f", "k"]}, "NZ"]},
+                0.0,
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z_f", "k"]},
+                        {"op": "index", "args": ["z", {"op": "index", "args": ["m_c2f", "k"]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "index",
+                          "args": [
+                            "z",
+                            {"op": "min", "args": [{"op": "+", "args": [{"op": "index", "args": ["m_c2f", "k"]}, 1]}, "NZ"]}
+                          ]
+                        },
+                        {"op": "index", "args": ["z", {"op": "index", "args": ["m_c2f", "k"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "m_f2c",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["l"],
+            "ranges": {"l": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "<=", "args": [{"op": "index", "args": ["z", "l"]}, {"op": "index", "args": ["z_f", 1]}]},
+                1.0,
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["z", "l"]}, {"op": "index", "args": ["z_f", "NZF"]}]},
+                    "NZF",
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"q": {"from": "lev_f"}},
+                      "expr": {
+                        "op": "ifelse",
+                        "args": [
+                          {"op": "<", "args": [{"op": "index", "args": ["z_f", "q"]}, {"op": "index", "args": ["z", "l"]}]},
+                          1.0,
+                          0.0
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "w_f2c",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["l"],
+            "ranges": {"l": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": ">=", "args": [{"op": "index", "args": ["m_f2c", "l"]}, "NZF"]},
+                0.0,
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z", "l"]},
+                        {"op": "index", "args": ["z_f", {"op": "index", "args": ["m_f2c", "l"]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "index",
+                          "args": [
+                            "z_f",
+                            {"op": "min", "args": [{"op": "+", "args": [{"op": "index", "args": ["m_f2c", "l"]}, 1]}, "NZF"]}
+                          ]
+                        },
+                        {"op": "index", "args": ["z_f", {"op": "index", "args": ["m_f2c", "l"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
           }
         },
         {
@@ -471,21 +821,33 @@
             "output_idx": ["i", "j"],
             "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
             "expr": {
-              "op": "faq",
-              "args": [],
-              "output_idx": [],
-              "ranges": {"k": {"from": "zlev"}},
-              "expr": {
-                "op": "ifelse",
-                "args": [
-                  {
-                    "op": "<=",
-                    "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["H", "i", "j"]}]
-                  },
-                  1.0,
-                  0.0
-                ]
-              }
+              "op": "min",
+              "args": [
+                "NZF",
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [2, "NZF"]},
+                      "expr": {
+                        "op": "ifelse",
+                        "args": [
+                          {
+                            "op": "<=",
+                            "args": [{"op": "index", "args": ["z_f", "k"]}, {"op": "index", "args": ["H", "i", "j"]}]
+                          },
+                          1.0,
+                          0.0
+                        ]
+                      }
+                    },
+                    1.0
+                  ]
+                }
+              ]
             }
           }
         },
@@ -495,7 +857,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -508,7 +870,10 @@
                       "args": [
                         "rho_ice",
                         "g",
-                        {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]}
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z_f", "k"]}]
+                        }
                       ]
                     }
                   ]
@@ -544,7 +909,7 @@
                               "op": "-",
                               "args": [
                                 {"op": "index", "args": ["H", "i", "j"]},
-                                {"op": "index", "args": ["z", {"op": "index", "args": ["K", "i", "j"]}]}
+                                {"op": "index", "args": ["z_f", {"op": "index", "args": ["K", "i", "j"]}]}
                               ]
                             }
                           ]
@@ -569,7 +934,7 @@
                           "op": "-",
                           "args": [
                             {"op": "index", "args": ["H", "i", "j"]},
-                            {"op": "index", "args": ["z", {"op": "index", "args": ["K", "i", "j"]}]}
+                            {"op": "index", "args": ["z_f", {"op": "index", "args": ["K", "i", "j"]}]}
                           ]
                         }
                       ]
@@ -660,23 +1025,6 @@
           }
         },
         {
-          "lhs": "w",
-          "rhs": {
-            "op": "faq",
-            "args": [],
-            "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
-            "expr": {
-              "op": "ifelse",
-              "args": [
-                {"op": "==", "args": [{"op": "index", "args": ["marginal", "i", "j"]}, 1.0]},
-                0.0,
-                {"op": "index", "args": ["w3", "i", "j", "k"]}
-              ]
-            }
-          }
-        },
-        {
           "lhs": "ocean",
           "rhs": {
             "op": "faq",
@@ -689,6 +1037,36 @@
             }
           }
         },
+        {"lhs": "E_c2f", "rhs": {"op": "coarse_to_fine", "args": ["E", "K"]}},
+        {"lhs": "E_nb_e", "rhs": {"op": "east3", "args": ["E"]}},
+        {"lhs": "E_fe_now", "rhs": {"op": "coarse_to_fine", "args": ["E_nb_e", "K"]}},
+        {"lhs": "E_nb_w", "rhs": {"op": "west3", "args": ["E"]}},
+        {"lhs": "E_fw_now", "rhs": {"op": "coarse_to_fine", "args": ["E_nb_w", "K"]}},
+        {"lhs": "E_nb_n", "rhs": {"op": "north3", "args": ["E"]}},
+        {"lhs": "E_fn_now", "rhs": {"op": "coarse_to_fine", "args": ["E_nb_n", "K"]}},
+        {"lhs": "E_nb_s", "rhs": {"op": "south3", "args": ["E"]}},
+        {"lhs": "E_fs_now", "rhs": {"op": "coarse_to_fine", "args": ["E_nb_s", "K"]}},
+        {"lhs": "u_f_now", "rhs": {"op": "coarse_to_fine", "args": ["u3", "K"]}},
+        {"lhs": "v_f_now", "rhs": {"op": "coarse_to_fine", "args": ["v3", "K"]}},
+        {
+          "lhs": "w_f_now",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["marginal", "i", "j"]}, 1.0]},
+                0.0,
+                {"op": "index", "args": ["w_f_c2f", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {"lhs": "w_f_c2f", "rhs": {"op": "coarse_to_fine", "args": ["w3", "K"]}},
+        {"lhs": "sigma_f_now", "rhs": {"op": "coarse_to_fine", "args": ["sigma", "K"]}},
         {
           "lhs": "basal_bc_now",
           "rhs": {
@@ -709,7 +1087,7 @@
                       "args": [
                         {
                           "op": ">=",
-                          "args": [{"op": "index", "args": ["E", "i", "j", 1]}, {"op": "index", "args": ["E_s", "i", "j", 1]}]
+                          "args": [{"op": "index", "args": ["E_c2f", "i", "j", 1]}, {"op": "index", "args": ["E_s", "i", "j", 1]}]
                         },
                         {"op": ">", "args": [{"op": "index", "args": ["W_till", "i", "j"]}, 0.0]}
                       ]
@@ -719,7 +1097,7 @@
                       "args": [
                         {
                           "op": ">=",
-                          "args": [{"op": "index", "args": ["E", "i", "j", 2]}, {"op": "index", "args": ["E_s", "i", "j", 2]}]
+                          "args": [{"op": "index", "args": ["E_c2f", "i", "j", 2]}, {"op": "index", "args": ["E_s", "i", "j", 2]}]
                         },
                         1.0,
                         2.0
@@ -755,13 +1133,13 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
                 {
                   "op": ">=",
-                  "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
+                  "args": [{"op": "index", "args": ["E_c2f", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
                 },
                 1.0,
                 0.0
@@ -786,7 +1164,7 @@
                       "op": "faq",
                       "args": [],
                       "output_idx": [],
-                      "ranges": {"k": {"from": "zlev"}},
+                      "ranges": {"k": {"from": "lev_f"}},
                       "expr": {
                         "op": "ifelse",
                         "args": [
@@ -796,7 +1174,7 @@
                               {"op": "<=", "args": ["k", {"op": "index", "args": ["K", "i", "j"]}]},
                               {
                                 "op": ">",
-                                "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
+                                "args": [{"op": "index", "args": ["E_c2f", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
                               }
                             ]
                           },
@@ -818,7 +1196,7 @@
                       "op": "faq",
                       "args": [],
                       "output_idx": [],
-                      "ranges": {"k": {"from": "zlev"}},
+                      "ranges": {"k": {"from": "lev_f"}},
                       "expr": {
                         "op": "ifelse",
                         "args": [
@@ -832,11 +1210,11 @@
                                 "args": [
                                   {
                                     "op": "+",
-                                    "args": [{"op": "abs", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}]}, "w_eps"]
+                                    "args": [{"op": "abs", "args": [{"op": "index", "args": ["w_f_now", "i", "j", "k"]}]}, "w_eps"]
                                   },
                                   "rho_ice",
                                   "c_ice",
-                                  "dz"
+                                  "dz_f"
                                 ]
                               }
                             ]
@@ -853,12 +1231,12 @@
           }
         },
         {
-          "lhs": "E_bc",
+          "lhs": "E_f_bc",
           "rhs": {
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -881,7 +1259,7 @@
                       ]
                     },
                     {"op": "index", "args": ["E_base_bc", "i", "j"]},
-                    {"op": "index", "args": ["E", "i", "j", "k"]}
+                    {"op": "index", "args": ["E_c2f", "i", "j", "k"]}
                   ]
                 }
               ]
@@ -894,11 +1272,11 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "*",
               "args": [
-                {"op": "/", "args": ["k_ice", {"op": "*", "args": ["c_ice", "rho_ice", "dz", "dz"]}]},
+                {"op": "/", "args": ["k_ice", {"op": "*", "args": ["c_ice", "rho_ice", "dz_f", "dz_f"]}]},
                 {
                   "op": "ifelse",
                   "args": [
@@ -909,7 +1287,7 @@
                           "op": "ifelse",
                           "args": [
                             {"op": "==", "args": ["k", 1]},
-                            {"op": "index", "args": ["temperate", "i", "j", 2]},
+                            {"op": "index", "args": ["temperate", "i", "j", {"op": "+", "args": ["k", 1]}]},
                             {"op": "index", "args": ["temperate", "i", "j", "k"]}
                           ]
                         },
@@ -930,7 +1308,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -960,7 +1338,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -984,14 +1362,17 @@
                                     {
                                       "op": "+",
                                       "args": [
-                                        {"op": "index", "args": ["R", "i", "j", 1]},
+                                        {"op": "index", "args": ["R", "i", "j", "k"]},
                                         {
                                           "op": "*",
                                           "args": [
                                             0.5,
                                             {
                                               "op": "+",
-                                              "args": [{"op": "index", "args": ["R", "i", "j", 1]}, {"op": "index", "args": ["R", "i", "j", 2]}]
+                                              "args": [
+                                                {"op": "index", "args": ["R", "i", "j", "k"]},
+                                                {"op": "index", "args": ["R", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                              ]
                                             }
                                           ]
                                         },
@@ -999,11 +1380,14 @@
                                           "op": "*",
                                           "args": [
                                             2.0,
-                                            {"op": "*", "args": [0.5, {"op": "/", "args": [{"op": "index", "args": ["w", "i", "j", 1]}, "dz"]}]},
+                                            {
+                                              "op": "*",
+                                              "args": [0.5, {"op": "/", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, "dz_f"]}]
+                                            },
                                             {
                                               "op": "ifelse",
                                               "args": [
-                                                {"op": "<", "args": [{"op": "index", "args": ["w", "i", "j", 1]}, 0.0]},
+                                                {"op": "<", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]},
                                                 {"op": "-", "args": [{"op": "index", "args": ["lambda_b", "i", "j"]}, 1.0]},
                                                 {"op": "-", "args": [1.0, {"op": "index", "args": ["lambda_b", "i", "j"]}]}
                                               ]
@@ -1012,7 +1396,7 @@
                                         }
                                       ]
                                     },
-                                    {"op": "index", "args": ["E", "i", "j", 1]}
+                                    {"op": "index", "args": ["E_f", "i", "j", "k"]}
                                   ]
                                 },
                                 {
@@ -1021,7 +1405,7 @@
                                     {
                                       "op": "+",
                                       "args": [
-                                        {"op": "-", "args": [{"op": "index", "args": ["R", "i", "j", 1]}]},
+                                        {"op": "-", "args": [{"op": "index", "args": ["R", "i", "j", "k"]}]},
                                         {
                                           "op": "-",
                                           "args": [
@@ -1031,7 +1415,10 @@
                                                 0.5,
                                                 {
                                                   "op": "+",
-                                                  "args": [{"op": "index", "args": ["R", "i", "j", 1]}, {"op": "index", "args": ["R", "i", "j", 2]}]
+                                                  "args": [
+                                                    {"op": "index", "args": ["R", "i", "j", "k"]},
+                                                    {"op": "index", "args": ["R", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                                  ]
                                                 }
                                               ]
                                             }
@@ -1041,11 +1428,14 @@
                                           "op": "*",
                                           "args": [
                                             2.0,
-                                            {"op": "*", "args": [0.5, {"op": "/", "args": [{"op": "index", "args": ["w", "i", "j", 1]}, "dz"]}]},
+                                            {
+                                              "op": "*",
+                                              "args": [0.5, {"op": "/", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, "dz_f"]}]
+                                            },
                                             {
                                               "op": "ifelse",
                                               "args": [
-                                                {"op": "<", "args": [{"op": "index", "args": ["w", "i", "j", 1]}, 0.0]},
+                                                {"op": "<", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]},
                                                 {"op": "-", "args": [1.0, {"op": "index", "args": ["lambda_b", "i", "j"]}]},
                                                 {"op": "-", "args": [{"op": "index", "args": ["lambda_b", "i", "j"]}, 1.0]}
                                               ]
@@ -1054,7 +1444,7 @@
                                         }
                                       ]
                                     },
-                                    {"op": "index", "args": ["E", "i", "j", 2]}
+                                    {"op": "index", "args": ["E_f", "i", "j", {"op": "+", "args": ["k", 1]}]}
                                   ]
                                 }
                               ]
@@ -1084,22 +1474,25 @@
                                     }
                                   ]
                                 },
-                                {"op": "*", "args": ["rho_ice", "dz", "dz", {"op": "index", "args": ["R", "i", "j", 1]}]}
+                                {"op": "*", "args": ["rho_ice", "dz_f", "dz_f", {"op": "index", "args": ["R", "i", "j", "k"]}]}
                               ]
                             },
-                            "dz",
+                            "dz_f",
                             {
                               "op": "+",
                               "args": [
-                                {"op": "-", "args": [{"op": "index", "args": ["R", "i", "j", 1]}]},
+                                {"op": "-", "args": [{"op": "index", "args": ["R", "i", "j", "k"]}]},
                                 {
                                   "op": "*",
                                   "args": [
-                                    {"op": "*", "args": [0.5, {"op": "/", "args": [{"op": "index", "args": ["w", "i", "j", 1]}, "dz"]}]},
+                                    {
+                                      "op": "*",
+                                      "args": [0.5, {"op": "/", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, "dz_f"]}]
+                                    },
                                     {
                                       "op": "ifelse",
                                       "args": [
-                                        {"op": "<", "args": [{"op": "index", "args": ["w", "i", "j", 1]}, 0.0]},
+                                        {"op": "<", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]},
                                         {"op": "-", "args": [{"op": "index", "args": ["lambda_b", "i", "j"]}]},
                                         {"op": "-", "args": [{"op": "index", "args": ["lambda_b", "i", "j"]}, 2.0]}
                                       ]
@@ -1145,11 +1538,11 @@
                                     {
                                       "op": "*",
                                       "args": [
-                                        {"op": "/", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}, "dz"]},
+                                        {"op": "/", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, "dz_f"]},
                                         {
                                           "op": "ifelse",
                                           "args": [
-                                            {"op": ">=", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}, 0.0]},
+                                            {"op": ">=", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]},
                                             {
                                               "op": "-",
                                               "args": [{"op": "*", "args": [0.5, {"op": "index", "args": ["lambda_b", "i", "j"]}]}, 1.0]
@@ -1161,7 +1554,7 @@
                                     }
                                   ]
                                 },
-                                {"op": "index", "args": ["E", "i", "j", {"op": "-", "args": ["k", 1]}]}
+                                {"op": "index", "args": ["E_f", "i", "j", {"op": "-", "args": ["k", 1]}]}
                               ]
                             },
                             {
@@ -1199,11 +1592,11 @@
                                     {
                                       "op": "*",
                                       "args": [
-                                        {"op": "/", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}, "dz"]},
+                                        {"op": "/", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, "dz_f"]},
                                         {
                                           "op": "ifelse",
                                           "args": [
-                                            {"op": ">=", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}, 0.0]},
+                                            {"op": ">=", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]},
                                             {"op": "-", "args": [1.0, {"op": "index", "args": ["lambda_b", "i", "j"]}]},
                                             {"op": "-", "args": [{"op": "index", "args": ["lambda_b", "i", "j"]}, 1.0]}
                                           ]
@@ -1212,7 +1605,7 @@
                                     }
                                   ]
                                 },
-                                {"op": "index", "args": ["E", "i", "j", "k"]}
+                                {"op": "index", "args": ["E_f", "i", "j", "k"]}
                               ]
                             },
                             {
@@ -1242,11 +1635,11 @@
                                     {
                                       "op": "*",
                                       "args": [
-                                        {"op": "/", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}, "dz"]},
+                                        {"op": "/", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, "dz_f"]},
                                         {
                                           "op": "ifelse",
                                           "args": [
-                                            {"op": ">=", "args": [{"op": "index", "args": ["w", "i", "j", "k"]}, 0.0]},
+                                            {"op": ">=", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]},
                                             {"op": "*", "args": [0.5, {"op": "index", "args": ["lambda_b", "i", "j"]}]},
                                             {
                                               "op": "-",
@@ -1258,7 +1651,7 @@
                                     }
                                   ]
                                 },
-                                {"op": "index", "args": ["E", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                {"op": "index", "args": ["E_f", "i", "j", {"op": "+", "args": ["k", 1]}]}
                               ]
                             }
                           ]
@@ -1272,17 +1665,13 @@
             }
           }
         },
-        {"lhs": "E_e", "rhs": {"op": "east3", "args": ["E"]}},
-        {"lhs": "E_w", "rhs": {"op": "west3", "args": ["E"]}},
-        {"lhs": "E_n", "rhs": {"op": "north3", "args": ["E"]}},
-        {"lhs": "E_s3", "rhs": {"op": "south3", "args": ["E"]}},
         {
           "lhs": "horizontal",
           "rhs": {
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -1302,18 +1691,18 @@
                         {
                           "op": "*",
                           "args": [
-                            {"op": "/", "args": [{"op": "index", "args": ["u3", "i", "j", "k"]}, "dx"]},
+                            {"op": "/", "args": [{"op": "index", "args": ["u_f", "i", "j", "k"]}, "dx"]},
                             {
                               "op": "ifelse",
                               "args": [
-                                {"op": "<", "args": [{"op": "index", "args": ["u3", "i", "j", "k"]}, 0.0]},
+                                {"op": "<", "args": [{"op": "index", "args": ["u_f", "i", "j", "k"]}, 0.0]},
                                 {
                                   "op": "-",
-                                  "args": [{"op": "index", "args": ["E_e", "i", "j", "k"]}, {"op": "index", "args": ["E", "i", "j", "k"]}]
+                                  "args": [{"op": "index", "args": ["E_fe", "i", "j", "k"]}, {"op": "index", "args": ["E_f", "i", "j", "k"]}]
                                 },
                                 {
                                   "op": "-",
-                                  "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_w", "i", "j", "k"]}]
+                                  "args": [{"op": "index", "args": ["E_f", "i", "j", "k"]}, {"op": "index", "args": ["E_fw", "i", "j", "k"]}]
                                 }
                               ]
                             }
@@ -1322,18 +1711,18 @@
                         {
                           "op": "*",
                           "args": [
-                            {"op": "/", "args": [{"op": "index", "args": ["v3", "i", "j", "k"]}, "dy"]},
+                            {"op": "/", "args": [{"op": "index", "args": ["v_f", "i", "j", "k"]}, "dy"]},
                             {
                               "op": "ifelse",
                               "args": [
-                                {"op": "<", "args": [{"op": "index", "args": ["v3", "i", "j", "k"]}, 0.0]},
+                                {"op": "<", "args": [{"op": "index", "args": ["v_f", "i", "j", "k"]}, 0.0]},
                                 {
                                   "op": "-",
-                                  "args": [{"op": "index", "args": ["E_n", "i", "j", "k"]}, {"op": "index", "args": ["E", "i", "j", "k"]}]
+                                  "args": [{"op": "index", "args": ["E_fn", "i", "j", "k"]}, {"op": "index", "args": ["E_f", "i", "j", "k"]}]
                                 },
                                 {
                                   "op": "-",
-                                  "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_s3", "i", "j", "k"]}]
+                                  "args": [{"op": "index", "args": ["E_f", "i", "j", "k"]}, {"op": "index", "args": ["E_fs", "i", "j", "k"]}]
                                 }
                               ]
                             }
@@ -1354,7 +1743,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -1365,15 +1754,15 @@
                     {"op": "==", "args": [{"op": "index", "args": ["marginal", "i", "j"]}, 0.0]}
                   ]
                 },
-                {"op": "/", "args": [{"op": "index", "args": ["sigma", "i", "j", "k"]}, "rho_ice"]},
+                {"op": "/", "args": [{"op": "index", "args": ["sigma_f", "i", "j", "k"]}, "rho_ice"]},
                 0.0
               ]
             }
           }
         },
         {
-          "_comment": "The enthalpy equation: column, horizontal-advection and heating terms, each a separate summand so the run config can make the column terms implicit and the stencil terms explicit.",
-          "lhs": {"op": "D", "args": ["E"], "wrt": "t"},
+          "_comment": "The enthalpy equation on the fine levels: the column term (implicit) and the horizontal advection and heating terms, evaluated at the old state as PISM's right-hand side is.",
+          "lhs": {"op": "D", "args": ["E_f"], "wrt": "t"},
           "rhs": {"op": "+", "args": ["vertical", "horizontal", "heating"]}
         },
         {
@@ -1382,7 +1771,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -1398,12 +1787,12 @@
                     },
                     {
                       "op": ">",
-                      "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
+                      "args": [{"op": "index", "args": ["E_f", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
                     },
                     {
                       "op": ">=",
                       "args": [
-                        {"op": "index", "args": ["E", "i", "j", "k"]},
+                        {"op": "index", "args": ["E_f", "i", "j", "k"]},
                         {
                           "op": "+",
                           "args": [
@@ -1423,7 +1812,10 @@
                                           "args": [
                                             "rho_ice",
                                             "g",
-                                            {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]}
+                                            {
+                                              "op": "-",
+                                              "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z_f", "k"]}]
+                                            }
                                           ]
                                         }
                                       ]
@@ -1457,7 +1849,10 @@
                                   "args": [
                                     "rho_ice",
                                     "g",
-                                    {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]}
+                                    {
+                                      "op": "-",
+                                      "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z_f", "k"]}]
+                                    }
                                   ]
                                 }
                               ]
@@ -1468,7 +1863,7 @@
                     }
                   ]
                 },
-                {"op": "index", "args": ["E", "i", "j", "k"]}
+                {"op": "index", "args": ["E_f", "i", "j", "k"]}
               ]
             }
           }
@@ -1479,7 +1874,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "water_fraction",
               "args": [
@@ -1489,7 +1884,10 @@
                   "args": [
                     "rho_ice",
                     "g",
-                    {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]}
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z_f", "k"]}]
+                    }
                   ]
                 }
               ]
@@ -1502,7 +1900,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -1518,7 +1916,7 @@
                     },
                     {
                       "op": ">",
-                      "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
+                      "args": [{"op": "index", "args": ["E_f", "i", "j", "k"]}, {"op": "index", "args": ["E_s", "i", "j", "k"]}]
                     },
                     {"op": ">", "args": [{"op": "index", "args": ["omega", "i", "j", "k"]}, "OM1"]}
                   ]
@@ -1544,7 +1942,7 @@
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -1577,7 +1975,10 @@
                                       "args": [
                                         "rho_ice",
                                         "g",
-                                        {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]}
+                                        {
+                                          "op": "-",
+                                          "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z_f", "k"]}]
+                                        }
                                       ]
                                     }
                                   ]
@@ -1591,18 +1992,18 @@
                     {"op": "-", "args": [{"op": "index", "args": ["E_top", "i", "j"]}, "bulge_max"]}
                   ]
                 },
-                {"op": "index", "args": ["E", "i", "j", "k"]}
+                {"op": "index", "args": ["E_f", "i", "j", "k"]}
               ]
             }
           }
         },
         {
-          "lhs": "E_post",
+          "lhs": "E_post_f",
           "rhs": {
             "op": "faq",
             "args": [],
             "output_idx": ["i", "j", "k"],
-            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
             "expr": {
               "op": "ifelse",
               "args": [
@@ -1622,6 +2023,24 @@
                   ]
                 },
                 {"op": "index", "args": ["E_drained", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {"lhs": "E_post_c", "rhs": {"op": "fine_to_coarse", "args": ["E_post_f"]}},
+        {
+          "lhs": "E_new",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["K", "i", "j"]}, 1.0]},
+                {"op": "index", "args": ["E_top", "i", "j"]},
+                {"op": "index", "args": ["E_post_c", "i", "j", "k"]}
               ]
             }
           }
@@ -1655,7 +2074,7 @@
                           "args": [
                             {
                               "op": "<",
-                              "args": [{"op": "index", "args": ["E_post", "i", "j", 1]}, {"op": "index", "args": ["E_s", "i", "j", 1]}]
+                              "args": [{"op": "index", "args": ["E_post_f", "i", "j", 1]}, {"op": "index", "args": ["E_s", "i", "j", 1]}]
                             },
                             {"op": "==", "args": [{"op": "index", "args": ["W_till", "i", "j"]}, 0.0]}
                           ]
@@ -1687,13 +2106,13 @@
                                                 {
                                                   "op": ">=",
                                                   "args": [
-                                                    {"op": "index", "args": ["E_post", "i", "j", 2]},
+                                                    {"op": "index", "args": ["E_post_f", "i", "j", 2]},
                                                     {
                                                       "op": "cold_temperate_enthalpy",
                                                       "args": [
                                                         {
                                                           "op": "*",
-                                                          "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz"]}]
+                                                          "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz_f"]}]
                                                         }
                                                       ]
                                                     }
@@ -1717,7 +2136,7 @@
                                                                   "args": [
                                                                     {
                                                                       "op": "*",
-                                                                      "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz"]}]
+                                                                      "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz_f"]}]
                                                                     }
                                                                   ]
                                                                 },
@@ -1734,7 +2153,7 @@
                                                             }
                                                           ]
                                                         },
-                                                        "dz"
+                                                        "dz_f"
                                                       ]
                                                     }
                                                   ]
@@ -1751,9 +2170,12 @@
                                                           "args": [
                                                             {
                                                               "op": "-",
-                                                              "args": [{"op": "index", "args": ["E_post", "i", "j", 2]}, {"op": "index", "args": ["E_post", "i", "j", 1]}]
+                                                              "args": [
+                                                                {"op": "index", "args": ["E_post_f", "i", "j", 2]},
+                                                                {"op": "index", "args": ["E_post_f", "i", "j", 1]}
+                                                              ]
                                                             },
-                                                            "dz"
+                                                            "dz_f"
                                                           ]
                                                         }
                                                       ]
@@ -1808,13 +2230,13 @@
                                         {
                                           "op": ">=",
                                           "args": [
-                                            {"op": "index", "args": ["E_post", "i", "j", 2]},
+                                            {"op": "index", "args": ["E_post_f", "i", "j", 2]},
                                             {
                                               "op": "cold_temperate_enthalpy",
                                               "args": [
                                                 {
                                                   "op": "*",
-                                                  "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz"]}]
+                                                  "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz_f"]}]
                                                 }
                                               ]
                                             }
@@ -1838,7 +2260,7 @@
                                                           "args": [
                                                             {
                                                               "op": "*",
-                                                              "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz"]}]
+                                                              "args": ["rho_ice", "g", {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "dz_f"]}]
                                                             }
                                                           ]
                                                         },
@@ -1855,7 +2277,7 @@
                                                     }
                                                   ]
                                                 },
-                                                "dz"
+                                                "dz_f"
                                               ]
                                             }
                                           ]
@@ -1872,9 +2294,12 @@
                                                   "args": [
                                                     {
                                                       "op": "-",
-                                                      "args": [{"op": "index", "args": ["E_post", "i", "j", 2]}, {"op": "index", "args": ["E_post", "i", "j", 1]}]
+                                                      "args": [
+                                                        {"op": "index", "args": ["E_post_f", "i", "j", 2]},
+                                                        {"op": "index", "args": ["E_post_f", "i", "j", 1]}
+                                                      ]
                                                     },
-                                                    "dz"
+                                                    "dz_f"
                                                   ]
                                                 }
                                               ]
@@ -1918,8 +2343,8 @@
                           "op": "faq",
                           "args": [],
                           "output_idx": [],
-                          "ranges": {"k": {"from": "zlev"}},
-                          "expr": {"op": "*", "args": [{"op": "index", "args": ["drained", "i", "j", "k"]}, "dz"]}
+                          "ranges": {"k": {"from": "lev_f"}},
+                          "expr": {"op": "*", "args": [{"op": "index", "args": ["drained", "i", "j", "k"]}, "dz_f"]}
                         },
                         "dt"
                       ]
