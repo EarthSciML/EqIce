@@ -104,8 +104,9 @@ The SSA's own cell type (`ssa.mask`, threshold 10 m) is not dumped.
 | `basal_melt_rate.csv` `basal_melt_rate` | `energy.bmelt_new` → `energy.bmelt` | output (grounded rate; the next step's `sources.bmelt_grounded`) |
 | `age/inputs_stepN.nc` `age_in`, `age`; CSV `age_in`, `age_out` | `age.age` before `energy_boundary` and after the energy/age leaf | input, output |
 
-The C++ solves each column on a 62-level fine grid and interpolates (bugs.md #12); the model uses the 61
-storage levels (QUESTIONS.md Q1), so energy and age tolerances come from the measured difference.
+The C++ solves each column on a 62-level fine grid and interpolates (bugs.md #12); the model keeps the 61
+storage levels as its states and runs each step on the same fine levels through `energy.E_f` and
+`age.age_f` (the `energy_boundary` and `energy_post` maps interpolate), so energy and age match to round-off.
 
 ## Hydrology (`hydrology/columns.csv`; driver stage 12)
 
