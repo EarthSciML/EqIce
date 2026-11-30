@@ -2,7 +2,7 @@
   "esm": "2.6.0",
   "metadata": {
     "name": "sia",
-    "description": "PISM's SIAFD shallow-ice approximation on the full grid (stage 3 of the eqice project): the Haseloff surface gradients on the staggered faces (surface_gradient_haseloff), the face diffusivity D = integral of depth * 2 e theta p A(T) (alpha p)^n over the face column (compute_diffusivity, flow law arr with the standard enthalpy converter, bugs.md #6), the diffusive flux q = -D grad h (compute_diffusive_flux), and the largest diffusivity for the step limit. Boundary faces carry D = 0 as PISM's non-periodic grid gives them; neighbours are PISM's periodic DMDA ghosts (grid_operators.esm). The 3-D velocities u3, v3, w3 and the volumetric strain heating that energy and age read are not in this document yet (they come with the energy/age components, PLAN.md). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/sia/SIAFD.cc).",
+    "description": "PISM's SIAFD shallow-ice approximation on the full grid (stage 3 of the eqice project): the Haseloff surface gradients on the staggered faces (surface_gradient_haseloff), the face diffusivity D = integral of depth * 2 e theta p A(T) (alpha p)^n over the face column (compute_diffusivity, flow law arr with the standard enthalpy converter, bugs.md #6), the diffusive flux q = -D grad h (compute_diffusive_flux), and the largest diffusivity for the step limit. Boundary faces carry D = 0 as PISM's non-periodic grid gives them; neighbours are PISM's periodic DMDA ghosts (grid_operators.esm). With the sliding velocity it also gives what PISM's stress balance computes in 3-D: the velocities u3, v3 (SIAFD::compute_3d_horizontal_velocity), the vertical velocity w3 from incompressibility and the basal melt rate, and the volumetric strain heating with the SSA flow law (StressBalance::compute_vertical_velocity, compute_volumetric_strain_heating; centred vertical-velocity approximation). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/sia/SIAFD.cc).",
     "license": "GPL-3.0-or-later",
     "tags": ["eqice:stage3", "pism:sia", "grid:cartesian_uniform_2d"]
   },
@@ -21,6 +21,7 @@
       "operator_imports": [
         {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
         {"ref": "./pism_operators.esm"},
+        {"ref": "./ssa_operators.esm"},
         {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}},
         {"ref": "../stage2/sia_templates.esm"},
         {"ref": "../stage2/ice_rheology_templates.esm"}
@@ -363,6 +364,216 @@
           "type": "unknown",
           "units": "m^2/s",
           "description": "Largest SIA diffusivity over all faces (SIAFD m_D_max), for the diffusivity step limit."
+        },
+        "u_slide": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Sliding (SSA, extrapolated) velocity, x component (from ssa.u_pp).",
+          "shape": ["x", "y"]
+        },
+        "v_slide": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Sliding velocity, y component (from ssa.v_pp).",
+          "shape": ["x", "y"]
+        },
+        "bmelt": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Combined basal melt rate of the step (from sources.bmelt): w at the base is -bmelt.",
+          "shape": ["x", "y"]
+        },
+        "e_factor_ssa": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.0,
+          "description": "Enhancement factor of the SSA flow law, which the strain heating uses (stress_balance.ssa.enhancement_factor)."
+        },
+        "delta_ice_x": {
+          "type": "unknown",
+          "units": "1/(Pa*s)",
+          "description": "delta_x at the levels inside the east-face ice column (z <= thk), 0 above (SIAFD::compute_diffusivity stores it so).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "I_x": {
+          "type": "unknown",
+          "units": "m/(Pa*s)",
+          "description": "I(z) on the east face: the integral of delta from the base to z, constant above the face thickness (SIAFD::compute_I, trapezoids).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "delta_ice_y": {
+          "type": "unknown",
+          "units": "1/(Pa*s)",
+          "description": "delta_y at the levels inside the north-face ice column (z <= thk), 0 above (SIAFD::compute_diffusivity stores it so).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "I_y": {
+          "type": "unknown",
+          "units": "m/(Pa*s)",
+          "description": "I(z) on the north face: the integral of delta from the base to z, constant above the face thickness (SIAFD::compute_I, trapezoids).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "I_x_w": {
+          "type": "unknown",
+          "units": "m/(Pa*s)",
+          "description": "I on the west face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "I_y_s": {
+          "type": "unknown",
+          "units": "m/(Pa*s)",
+          "description": "I on the south face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "h_x1_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "h_x1 of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "h_y0_w": {"type": "unknown", "units": "1", "description": "h_y0 of the west neighbour.", "shape": ["x", "y"]},
+        "u3": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "3-D ice velocity, x component: the sliding velocity less I(z) times the surface slope averaged over the four faces (SIAFD::compute_3d_horizontal_velocity).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "3-D ice velocity, y component.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u3_e": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u3 of the east neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u3_w": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u3 of the west neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u3_n": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u3 of the north neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u3_s": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u3 of the south neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_e": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v3 of the east neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_w": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v3 of the west neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_n": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v3 of the north neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_s": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v3 of the south neighbour column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "mask_w": {"type": "unknown", "units": "1", "description": "mask of the west neighbour.", "shape": ["x", "y"]},
+        "mask_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "wt_e": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the east difference: 0 between an icy and an ice-free cell, else 1.",
+          "shape": ["x", "y"]
+        },
+        "wt_w": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the west difference.",
+          "shape": ["x", "y"]
+        },
+        "wt_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the north difference.",
+          "shape": ["x", "y"]
+        },
+        "wt_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the south difference.",
+          "shape": ["x", "y"]
+        },
+        "u3_x": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "du/dx of the 3-D velocity, one-sided where a neighbour is across an icy/ice-free boundary.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u3_y": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "du/dy of the 3-D velocity.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_x": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "dv/dx of the 3-D velocity.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_y": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "dv/dy of the 3-D velocity.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "w3": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Vertical velocity from incompressibility, w(z) = -bmelt - integral of (u_x + v_y) from the base (trapezoids; StressBalance::compute_vertical_velocity, centred differences).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u3_z": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "du/dz: one-sided at the base, centred above (one-sided at the top level, which ice never reaches on this grid).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3_z": {"type": "unknown", "units": "1/s", "description": "dv/dz.", "shape": ["x", "y", "zlev"]},
+        "D2": {
+          "type": "unknown",
+          "units": "1/s^2",
+          "description": "Square of the effective strain rate with w_z = -(u_x + v_y) and w_x, w_y dropped: 0.5((u_x + v_y)^2 + u_x^2 + v_y^2 + 0.5((u_y + v_x)^2 + u_z^2 + v_z^2)) (StressBalance.cc D2).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "strain_heating": {
+          "type": "unknown",
+          "units": "W/m^3",
+          "description": "Volumetric strain heating 2 e^(-1/n) B(E, p) D2^((1/n + 1)/2) inside the ice (z <= H), 0 above, with the SSA flow law's hardness (StressBalance::compute_volumetric_strain_heating).",
+          "shape": ["x", "y", "zlev"]
         }
       },
       "equations": [
@@ -1012,6 +1223,979 @@
                 "reduce": "max"
               }
             ]
+          }
+        },
+        {
+          "lhs": "delta_ice_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "<=",
+                  "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["thk_x", "i", "j"]}]
+                },
+                {"op": "index", "args": ["delta_x", "i", "j", "k"]},
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "I_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "faq",
+              "args": [],
+              "output_idx": [],
+              "ranges": {"m": [2, "NZ"]},
+              "expr": {
+                "op": "*",
+                "args": [
+                  0.5,
+                  {
+                    "op": "-",
+                    "args": [{"op": "index", "args": ["z", "m"]}, {"op": "index", "args": ["z", {"op": "-", "args": ["m", 1]}]}]
+                  },
+                  {
+                    "op": "+",
+                    "args": [
+                      {"op": "index", "args": ["delta_ice_x", "i", "j", {"op": "-", "args": ["m", 1]}]},
+                      {"op": "index", "args": ["delta_ice_x", "i", "j", "m"]}
+                    ]
+                  }
+                ]
+              },
+              "filter": {
+                "op": "and",
+                "args": [
+                  {"op": "<=", "args": ["m", "k"]},
+                  {
+                    "op": "<=",
+                    "args": [{"op": "index", "args": ["z", "m"]}, {"op": "index", "args": ["thk_x", "i", "j"]}]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "lhs": "delta_ice_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "<=",
+                  "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["thk_y", "i", "j"]}]
+                },
+                {"op": "index", "args": ["delta_y", "i", "j", "k"]},
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "I_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "faq",
+              "args": [],
+              "output_idx": [],
+              "ranges": {"m": [2, "NZ"]},
+              "expr": {
+                "op": "*",
+                "args": [
+                  0.5,
+                  {
+                    "op": "-",
+                    "args": [{"op": "index", "args": ["z", "m"]}, {"op": "index", "args": ["z", {"op": "-", "args": ["m", 1]}]}]
+                  },
+                  {
+                    "op": "+",
+                    "args": [
+                      {"op": "index", "args": ["delta_ice_y", "i", "j", {"op": "-", "args": ["m", 1]}]},
+                      {"op": "index", "args": ["delta_ice_y", "i", "j", "m"]}
+                    ]
+                  }
+                ]
+              },
+              "filter": {
+                "op": "and",
+                "args": [
+                  {"op": "<=", "args": ["m", "k"]},
+                  {
+                    "op": "<=",
+                    "args": [{"op": "index", "args": ["z", "m"]}, {"op": "index", "args": ["thk_y", "i", "j"]}]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {"lhs": "I_x_w", "rhs": {"op": "west3", "args": ["I_x"]}},
+        {"lhs": "I_y_s", "rhs": {"op": "south3", "args": ["I_y"]}},
+        {"lhs": "h_x1_s", "rhs": {"op": "south", "args": ["h_x1"]}},
+        {"lhs": "h_y0_w", "rhs": {"op": "west", "args": ["h_y0"]}},
+        {
+          "lhs": "u3",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {"op": "index", "args": ["u_slide", "i", "j"]},
+                {
+                  "op": "*",
+                  "args": [
+                    0.25,
+                    {
+                      "op": "+",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_x", "i", "j", "k"]}, {"op": "index", "args": ["h_x0", "i", "j"]}]
+                        },
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_x_w", "i", "j", "k"]}, {"op": "index", "args": ["h_x0_w", "i", "j"]}]
+                        },
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_y", "i", "j", "k"]}, {"op": "index", "args": ["h_x1", "i", "j"]}]
+                        },
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_y_s", "i", "j", "k"]}, {"op": "index", "args": ["h_x1_s", "i", "j"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "v3",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {"op": "index", "args": ["v_slide", "i", "j"]},
+                {
+                  "op": "*",
+                  "args": [
+                    0.25,
+                    {
+                      "op": "+",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_x", "i", "j", "k"]}, {"op": "index", "args": ["h_y0", "i", "j"]}]
+                        },
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_x_w", "i", "j", "k"]}, {"op": "index", "args": ["h_y0_w", "i", "j"]}]
+                        },
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_y", "i", "j", "k"]}, {"op": "index", "args": ["h_y1", "i", "j"]}]
+                        },
+                        {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["I_y_s", "i", "j", "k"]}, {"op": "index", "args": ["h_y1_s", "i", "j"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {"lhs": "u3_e", "rhs": {"op": "east3", "args": ["u3"]}},
+        {"lhs": "u3_w", "rhs": {"op": "west3", "args": ["u3"]}},
+        {"lhs": "u3_n", "rhs": {"op": "north3", "args": ["u3"]}},
+        {"lhs": "u3_s", "rhs": {"op": "south3", "args": ["u3"]}},
+        {"lhs": "v3_e", "rhs": {"op": "east3", "args": ["v3"]}},
+        {"lhs": "v3_w", "rhs": {"op": "west3", "args": ["v3"]}},
+        {"lhs": "v3_n", "rhs": {"op": "north3", "args": ["v3"]}},
+        {"lhs": "v3_s", "rhs": {"op": "south3", "args": ["v3"]}},
+        {"lhs": "mask_w", "rhs": {"op": "west", "args": ["mask"]}},
+        {"lhs": "mask_s", "rhs": {"op": "south", "args": ["mask"]}},
+        {
+          "lhs": "wt_e",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                        },
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]}
+                      ]
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]}, 1.0]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "wt_w",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                        },
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_w", "i", "j"]}]}
+                      ]
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_w", "i", "j"]}]}, 1.0]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "wt_n",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                        },
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]}
+                      ]
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]}, 1.0]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "wt_s",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                        },
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_s", "i", "j"]}]}
+                      ]
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_s", "i", "j"]}]}, 1.0]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "u3_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": ">",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["wt_e", "i", "j"]}, {"op": "index", "args": ["wt_w", "i", "j"]}]
+                        },
+                        0.0
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "*",
+                          "args": [
+                            "dx",
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["wt_e", "i", "j"]}, {"op": "index", "args": ["wt_w", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    0.0
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_w", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["u3", "i", "j", "k"]}, {"op": "index", "args": ["u3_w", "i", "j", "k"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_e", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["u3_e", "i", "j", "k"]}, {"op": "index", "args": ["u3", "i", "j", "k"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "u3_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": ">",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["wt_n", "i", "j"]}, {"op": "index", "args": ["wt_s", "i", "j"]}]
+                        },
+                        0.0
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "*",
+                          "args": [
+                            "dy",
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["wt_n", "i", "j"]}, {"op": "index", "args": ["wt_s", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    0.0
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_s", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["u3", "i", "j", "k"]}, {"op": "index", "args": ["u3_s", "i", "j", "k"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_n", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["u3_n", "i", "j", "k"]}, {"op": "index", "args": ["u3", "i", "j", "k"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "v3_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": ">",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["wt_e", "i", "j"]}, {"op": "index", "args": ["wt_w", "i", "j"]}]
+                        },
+                        0.0
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "*",
+                          "args": [
+                            "dx",
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["wt_e", "i", "j"]}, {"op": "index", "args": ["wt_w", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    0.0
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_w", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["v3", "i", "j", "k"]}, {"op": "index", "args": ["v3_w", "i", "j", "k"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_e", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["v3_e", "i", "j", "k"]}, {"op": "index", "args": ["v3", "i", "j", "k"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "v3_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": ">",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["wt_n", "i", "j"]}, {"op": "index", "args": ["wt_s", "i", "j"]}]
+                        },
+                        0.0
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "*",
+                          "args": [
+                            "dy",
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["wt_n", "i", "j"]}, {"op": "index", "args": ["wt_s", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    0.0
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_s", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["v3", "i", "j", "k"]}, {"op": "index", "args": ["v3_s", "i", "j", "k"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["wt_n", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["v3_n", "i", "j", "k"]}, {"op": "index", "args": ["v3", "i", "j", "k"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "w3",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {"op": "-", "args": [{"op": "index", "args": ["bmelt", "i", "j"]}]},
+                {
+                  "op": "faq",
+                  "args": [],
+                  "output_idx": [],
+                  "ranges": {"m": [2, "NZ"]},
+                  "expr": {
+                    "op": "*",
+                    "args": [
+                      0.5,
+                      {
+                        "op": "-",
+                        "args": [{"op": "index", "args": ["z", "m"]}, {"op": "index", "args": ["z", {"op": "-", "args": ["m", 1]}]}]
+                      },
+                      {
+                        "op": "+",
+                        "args": [
+                          {"op": "index", "args": ["u3_x", "i", "j", "m"]},
+                          {"op": "index", "args": ["v3_y", "i", "j", "m"]},
+                          {"op": "index", "args": ["u3_x", "i", "j", {"op": "-", "args": ["m", 1]}]},
+                          {"op": "index", "args": ["v3_y", "i", "j", {"op": "-", "args": ["m", 1]}]}
+                        ]
+                      }
+                    ]
+                  },
+                  "filter": {"op": "<=", "args": ["m", "k"]}
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "u3_z",
+          "rhs": {
+            "op": "makearray",
+            "args": [],
+            "regions": [
+              [[1, "NX"], [1, "NY"], [1, 1]],
+              [[1, "NX"], [1, "NY"], [2, {"op": "-", "args": ["NZ", 1]}]],
+              [[1, "NX"], [1, "NY"], ["NZ", "NZ"]]
+            ],
+            "values": [
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", "k"],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"], "k": [1, 1]},
+                "expr": {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["u3", "i", "j", 2]}, {"op": "index", "args": ["u3", "i", "j", 1]}]
+                    },
+                    {"op": "-", "args": [{"op": "index", "args": ["z", 2]}, {"op": "index", "args": ["z", 1]}]}
+                  ]
+                }
+              },
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", "k"],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"], "k": [2, {"op": "-", "args": ["NZ", 1]}]},
+                "expr": {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["u3", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                        {"op": "index", "args": ["u3", "i", "j", {"op": "-", "args": ["k", 1]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                        {"op": "index", "args": ["z", {"op": "-", "args": ["k", 1]}]}
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", "k"],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"], "k": ["NZ", "NZ"]},
+                "expr": {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["u3", "i", "j", "NZ"]},
+                        {"op": "index", "args": ["u3", "i", "j", {"op": "-", "args": ["NZ", 1]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z", "NZ"]},
+                        {"op": "index", "args": ["z", {"op": "-", "args": ["NZ", 1]}]}
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "lhs": "v3_z",
+          "rhs": {
+            "op": "makearray",
+            "args": [],
+            "regions": [
+              [[1, "NX"], [1, "NY"], [1, 1]],
+              [[1, "NX"], [1, "NY"], [2, {"op": "-", "args": ["NZ", 1]}]],
+              [[1, "NX"], [1, "NY"], ["NZ", "NZ"]]
+            ],
+            "values": [
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", "k"],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"], "k": [1, 1]},
+                "expr": {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["v3", "i", "j", 2]}, {"op": "index", "args": ["v3", "i", "j", 1]}]
+                    },
+                    {"op": "-", "args": [{"op": "index", "args": ["z", 2]}, {"op": "index", "args": ["z", 1]}]}
+                  ]
+                }
+              },
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", "k"],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"], "k": [2, {"op": "-", "args": ["NZ", 1]}]},
+                "expr": {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["v3", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                        {"op": "index", "args": ["v3", "i", "j", {"op": "-", "args": ["k", 1]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                        {"op": "index", "args": ["z", {"op": "-", "args": ["k", 1]}]}
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", "k"],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"], "k": ["NZ", "NZ"]},
+                "expr": {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["v3", "i", "j", "NZ"]},
+                        {"op": "index", "args": ["v3", "i", "j", {"op": "-", "args": ["NZ", 1]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z", "NZ"]},
+                        {"op": "index", "args": ["z", {"op": "-", "args": ["NZ", 1]}]}
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "lhs": "D2",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                0.5,
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "^",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["u3_x", "i", "j", "k"]}, {"op": "index", "args": ["v3_y", "i", "j", "k"]}]
+                        },
+                        2
+                      ]
+                    },
+                    {"op": "^", "args": [{"op": "index", "args": ["u3_x", "i", "j", "k"]}, 2]},
+                    {"op": "^", "args": [{"op": "index", "args": ["v3_y", "i", "j", "k"]}, 2]},
+                    {
+                      "op": "*",
+                      "args": [
+                        0.5,
+                        {
+                          "op": "+",
+                          "args": [
+                            {
+                              "op": "^",
+                              "args": [
+                                {
+                                  "op": "+",
+                                  "args": [{"op": "index", "args": ["u3_y", "i", "j", "k"]}, {"op": "index", "args": ["v3_x", "i", "j", "k"]}]
+                                },
+                                2
+                              ]
+                            },
+                            {"op": "^", "args": [{"op": "index", "args": ["u3_z", "i", "j", "k"]}, 2]},
+                            {"op": "^", "args": [{"op": "index", "args": ["v3_z", "i", "j", "k"]}, 2]}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "strain_heating",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "<=",
+                  "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["H", "i", "j"]}]
+                },
+                {
+                  "op": "*",
+                  "args": [
+                    2.0,
+                    {"op": "^", "args": ["e_factor_ssa", {"op": "/", "args": [-1.0, "n"]}]},
+                    {
+                      "op": "ssa_hardness_arrhenius",
+                      "args": [
+                        {"op": "index", "args": ["E", "i", "j", "k"]},
+                        {
+                          "op": "*",
+                          "args": [
+                            "rho_ice",
+                            "g",
+                            {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]}
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "index", "args": ["D2", "i", "j", "k"]},
+                        {"op": "*", "args": [0.5, {"op": "+", "args": [{"op": "/", "args": [1.0, "n"]}, 1.0]}]}
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
           }
         }
       ]
