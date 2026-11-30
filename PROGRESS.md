@@ -1296,3 +1296,6 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
   by the planner's band check at that state (central differences off by ~1e-3); the warm start is opt-in
   (EQICE_SSA_WARM_START=1) until that is fixed.
 - **Chained 5-step Test F (provisional):** Slurm job 12851399, eqice b1df9ed, EarthSciIntegrator m4b-eqice-planner e92e161, data-fed initial state; nuH under-relaxation and the subcycle resolution key not in yet.
+  Result (13 min 41 s): every field within tolerance after every year: H to 3.0e-16, enthalpy to 1.4e-15,
+  age to 1.1e-15, bed to 2.1e-11, tauc to 3.6e-16, W to 2.8e-9, W_till to 1.5e-13, basal melt to 1.5e-13
+  (relative to the field's largest value).
