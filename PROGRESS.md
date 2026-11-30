@@ -1289,3 +1289,9 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
   /scratch/ctessum/eqice-testf/runs/. SSA and hydrology results are provisional (the PISM norm, nuH
   under-relaxation and the subcycle resolution key are not in the integrator yet); the chained run waits.
   Hydrology refused there (NaN band at W = 0), fixed in 055c8ac and rerun as job 12850521.
+- **SSA stage at full size with PISM's norm and GMRES/ILU(0)** (job 12850642): unchanged (6.7e-8 on step 1,
+  2.5e-4 on steps 2-5, 1 Picard iteration as the C++), so the difference is neither the norm nor the dense
+  solve. PISM starts each step's Picard iteration from the previous step's velocity and stops after one
+  iteration; the stage started from 0. Warm-starting the stage from the C++ velocity (job 12850687) is refused
+  by the planner's band check at that state (central differences off by ~1e-3); the warm start is opt-in
+  (EQICE_SSA_WARM_START=1) until that is fixed.
