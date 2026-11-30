@@ -233,3 +233,31 @@ impact, whether the `.esm` reproduces or corrects it, and status.
 - **Reproduced/corrected in .esm:** the .esm orchestration takes dt from the
   dumps (`steps.csv`), so the tie-break is irrelevant there.
 - **Status:** documented.
+
+## 12. The column solves' fine grid has 62 levels on an equally spaced 61-level grid (floating-point ceil)
+
+- **Location:** `src/util/ColumnSystem.cc` (`columnSystemCtx::init_fine_grid`, line 297), used by the
+  enthalpy, temperature and age column systems; found while rewriting stage 3.
+- **Description:** the fine grid's size is `ceil(Lz / dz_min) + 1` with `dz_min` the smallest storage
+  spacing. On the Test F grid (Lz = 4000 m, Mz = 61, equally spaced) `Lz / dz_min` evaluates to
+  60.000000000000135, so the fine grid has 62 levels of 4000/61 m instead of the storage grid's 61 of
+  4000/60 m, and every column solve interpolates storage → fine → storage although the grid needs none.
+- **Impact on results:** a small interpolation error in enthalpy and age every step (the stage-2 3-D
+  energy work carried the fine grid as an index set `lev_f` to match the dumps).
+- **Reproduced/corrected in .esm:** open (QUESTIONS.md Q1 of the stage-3 rewrite).
+- **Status:** documented; candidate upstream fix: compare against a tolerance before `ceil`, or use the
+  storage grid when it is equally spaced.
+
+## 13. The time-step resolution floor truncates to multiples of 1/resolution, not of resolution
+
+- **Location:** `src/icemodel/timestepping.cc` line 231 (`IceModel::max_timestep`), copied verbatim into
+  the stage-1 full-model driver.
+- **Description:** `dt = std::floor(result.dt * resolution) / resolution` with `resolution` in seconds
+  floors dt to a multiple of `1/resolution` seconds. The intent (the comment and the config key's
+  description: "time steps are rounded down to be a multiple of this number") is
+  `floor(dt / resolution) * resolution`. The two agree only for `resolution` = 1 s, the default.
+- **Impact on results:** none with the default `time_stepping.resolution` = 1 s (Test F); with another
+  resolution the step is floored at the wrong granularity.
+- **Reproduced/corrected in .esm:** EarthSciIntegrator's `step.resolution` floors to a multiple of the
+  resolution (spec/run-config.md §5), which equals PISM at 1 s.
+- **Status:** documented; candidate upstream fix: `std::floor(result.dt / resolution) * resolution`.

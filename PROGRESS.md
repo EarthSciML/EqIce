@@ -1241,3 +1241,29 @@ eqice/
     build/             # build scripts + artifacts (gitignored)
     pism/, petsc/      # vendored sources (gitignored)
 ```
+
+## Milestone 5 (continued) — Stage 3 rewritten for EarthSciIntegrator (branch stage3-rewrite, run 1, 2026-11-30)
+
+The WIP `stage3/eqice.esm` hand-chained IceModel::step inside the model (FlowStep → SourceStep →
+CalvingSubstep → BedSubstep, two SSA copies, the SSA in pseudo-time relaxation form). Rewritten to
+EarthSciIntegrator's requirements (the integrator states how to step; the model states the physics):
+
+- **esm 2.6, one component per process**, mounted by reference in `stage3/eqice.esm` and sharing one
+  thickness, bed, mask and yield stress through couplings: `ssa` (the momentum balance as `0 ~ g`, nuH
+  and the basal drag as observeds a Picard solve freezes), `sia`, `stress_balance` (the fields PISM stores
+  after the solve), `geometry` (H; the flow step as a legacy increment; mask, surface; consistency map),
+  `mass_sources`, `yield_stress`, `bed`, `testf_surface`, `ocean`; operator libraries `grid_operators`
+  (PISM's periodic DMDA ghosts), `pism_operators`, `ssa_operators`; stage-2 libraries renamed to esm 2.6
+  fields.
+- **`stage3/eqice.run.json`**: PISM's step order as maps, a `solve` node and ForwardEuler leaves.
+- **Tests**: testf_surface 12/12 (rel 1e-12; exactFG's accumulation written out), yield_stress 9/9,
+  bed 16/16 against the full-model dumps. All documents validate with the EarthSciAST 0.17.0 CLI.
+- **`stage3/DUMP_MAP.md`** and **`stage3/harness/`** (dump readers, the map as data, per-stage drivers
+  that plan and run a stage on a window of the grid with EarthSciIntegrator's Rust planner and runtime).
+- **Planner (EarthSciIntegrator main af5da0d)**: the full config is refused at the maps
+  (`unsupported_map_operator`) and the observed step limits (`unsupported_step_limit`), both M4b work in
+  progress; without them it plans at 7 x 7.
+- **C++ findings**: bugs.md #12 (62-level fine grid from a floating-point ceil), #13 (resolution floor).
+- **Not yet**: energy, age, hydrology, calving/front retreat, part-grid, the SIA 3-D velocities; they wait
+  for decisions listed in the run notes (vertical grid of energy/age, stored stress-balance fields,
+  boundary rows and drainage as maps, hydrology clipping, inert processes, initial state).
