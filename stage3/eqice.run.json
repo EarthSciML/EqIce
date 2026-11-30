@@ -1,0 +1,177 @@
+{
+  "esm_integrator": "0.1.0",
+  "description": "PISM v2.3.2's IceModel::step on Test F (31 x 31 x 61), 5 steps of 1 year, as EarthSciIntegrator runs it (architecture section 4.4). Order of the step: combine the basal melt rate, solve the SSA (Picard with nuH and the basal drag frozen, PISM's test on the relative change of nuH), store the stress-balance fields, update the yield stress, flow step (ForwardEuler over the whole step: GeometryEvolution's increment exactly), enforce consistency, source step, enforce consistency, accumulate the bed load, and every 365 days update the bed. Energy, age, hydrology and front retreat take their places in this sequence once their components exist (after yield_stress: age and energy; after the first consistency: front_retreat; after the source step: iceberg removal and the hydrology subcycle).",
+  "model": "eqice.esm",
+  "axes": {
+    "horizontal": [
+      "x",
+      "y"
+    ],
+    "vertical": "zlev"
+  },
+  "time": {
+    "start": 0,
+    "duration": "1825 day"
+  },
+  "operators": {
+    "ssa": {
+      "select": {
+        "components": [
+          "ssa"
+        ]
+      }
+    },
+    "flow": {
+      "select": {
+        "components": [
+          "geometry"
+        ]
+      },
+      "bind_dt": {
+        "geometry.dt": "leaf"
+      }
+    },
+    "source": {
+      "select": {
+        "components": [
+          "sources"
+        ]
+      },
+      "bind_dt": {
+        "sources.dt": "leaf"
+      }
+    },
+    "bed_load": {
+      "select": {
+        "components": [
+          "bed"
+        ]
+      }
+    },
+    "basal_melt": {
+      "map": {
+        "sources.bmelt": "sources.bmelt_combined"
+      }
+    },
+    "stress_balance": {
+      "map": {
+        "sb.u_adv": "ssa.u_pp",
+        "sb.v_adv": "ssa.v_pp",
+        "sb.q_x": "sia.q_x",
+        "sb.q_y": "sia.q_y",
+        "sb.D_max": "sia.D_max",
+        "sb.F_b": "ssa.F_b"
+      }
+    },
+    "yield_stress": {
+      "map": {
+        "yield_stress.tauc": "yield_stress.tauc_new"
+      }
+    },
+    "enforce_consistency": {
+      "map": {
+        "geometry.H": "geometry.H_consistent",
+        "geometry.Href": "geometry.Href_consistent"
+      }
+    },
+    "enforce_consistency_after_source": {
+      "map": {
+        "geometry.H": "geometry.H_consistent",
+        "geometry.Href": "geometry.Href_consistent"
+      }
+    },
+    "bed_deformation": {
+      "map": {
+        "bed.topg": "bed.topg_new",
+        "bed.load_last": "bed.load_avg",
+        "bed.uplift": "bed.uplift_new",
+        "bed.load_acc": "bed.load_acc_reset"
+      },
+      "bind_dt": {
+        "bed.dt_beddef": "node"
+      }
+    }
+  },
+  "schedule": {
+    "sequence": [
+      {
+        "map": "basal_melt"
+      },
+      {
+        "id": "ssa_solve",
+        "solve": "ssa",
+        "unknowns": [
+          "ssa.u",
+          "ssa.v"
+        ],
+        "method": {
+          "picard": {
+            "freeze": [
+              "ssa.nuH",
+              "ssa.beta"
+            ]
+          },
+          "converged": {
+            "rel_change": "ssa.nuH",
+            "tol": 0.0001
+          },
+          "maxiter": 300,
+          "recover": [
+            {
+              "underrelax": 0.8
+            },
+            {
+              "scale_param": "ssa.epsilon",
+              "by": 4,
+              "max": 5
+            }
+          ]
+        },
+        "warm_start": "previous"
+      },
+      {
+        "map": "stress_balance"
+      },
+      {
+        "map": "yield_stress"
+      },
+      {
+        "leaf": "flow",
+        "alg": "ForwardEuler",
+        "dt": "step"
+      },
+      {
+        "map": "enforce_consistency"
+      },
+      {
+        "leaf": "source",
+        "alg": "ForwardEuler",
+        "dt": "step"
+      },
+      {
+        "map": "enforce_consistency_after_source"
+      },
+      {
+        "leaf": "bed_load",
+        "alg": "ForwardEuler",
+        "dt": "step"
+      },
+      {
+        "every": {
+          "map": "bed_deformation"
+        },
+        "period": "365 day"
+      }
+    ]
+  },
+  "step": {
+    "limits": [
+      "sb.cfl_2d",
+      "geometry.diffusivity",
+      {
+        "max": "365 day"
+      }
+    ],
+    "resolution": "1 s"
+  }
+}
