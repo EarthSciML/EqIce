@@ -1079,6 +1079,66 @@ deferred.
   energy3d 91/91 interpreter (both re-run by the manager); full 13-file native
   regression 3443/3443 per the energy3d worker (re-run on main, see below).
 
+## Milestone 5 (continued) — Stage 3: `stage3/eqice.esm` orchestration WIP committed (validation-passing)
+
+The top-level orchestration worker (wt-eqice, still in flight) has produced the
+`stage3/` building blocks — all validation-passing, merged to main as `0a7b86c`
+(commit `24930e0` on wt/eqice; the worker's tests were still being finalized
+when the session was interrupted, so this is a WIP checkpoint, not the final
+deliverable):
+
+- `stage3/eqice.esm` (5.5 MB) — the top-level assembly: substep chain wired
+  with mounts + variable_map couplings per PLAN.md §6.3.
+- `stage3/ssa_hybrid.esm` + `ssa_hybrid_templates.esm` (3.8 MB) — the 2-D SSA
+  equilibrium with basal drag (the item stress_balance deferred) in
+  relaxation form.
+- `stage3/basal_yield_2d.esm`, `stage3/eqice_energy.esm`,
+  `stage3/eqice_hydrology.esm`, `stage3/eqice_templates.esm`.
+- `stage3/testf_surface.esm` — has a units error (divQ: length·time^-1 vs
+  length³·time^-2), NOT committed; preserved at
+  `/scratch.local/ctessum/eqice/archive/` for the continuation session.
+- Worker probes (probe/, probe_M*.esm) archived to the same scratch dir.
+
+Next: continue the wt-eqice session (ses_ec8963148ffegQFNIi1ftcERpE) — fix
+testf_surface's units, finalize the inline tests vs the full-model dumps
+(`stage1/dumps/fullmodel/`), get every assertion green, then close the
+milestone.
+
+## Milestone 5 — Stage 3: full-model C++ driver authored, built, run, and merged ✅
+
+The first Stage-3 deliverable (design in PLAN.md §6: PISM-matching operator
+splitting with per-substep solvers — BDF relaxation-equilibrium on the small
+2-D state, ERK transport on the full grid): `stage1/instrument/
+instrument_icemodel.cc` (~2400 lines, merged from wt/icemodel commit `4808b74`
+as `dfdbe9b`) + `stage1/runs/fullmodel.json`.
+
+- **Driver** — every PISM v2.3.2 component chained in the exact
+  `IceModel::step()` order (boundaries.md §0): SSAFD Picard chain with a
+  per-iteration recorder hook (validates the .esm relaxation-vs-nonlinear-solve
+  correspondence), front-retreat step (5 calving mechanisms + frontal melt),
+  max_timestep replica, combined basal melt, geometry evolution, geometry
+  consistency, open-ocean identification.
+- **Run** — 5 steps, 31×31×61 test-F grid, dt = exactly 1 yr every step
+  (reason: "age model (overrides 2D CFL)" — see bugs.md #11), ~4 min wall.
+  Sanity checks all pass: tauc max = tan(30°)·0.98·ρᵢgH₀, calving 0 (no ocean
+  cells), isostasy bit-for-bit (residual ~1e-19 m), conservation error 0,
+  SSA ≈ 7e-12 m/s (strong till), SIA peaks 2.56 m/yr, age max = dt, basal
+  melt 0 → then 1.38e-10 m/s (geothermal in the temperate dome).
+- **Dumps** — `stage1/dumps/fullmodel/` (160 MB, gitignored, preserved in the
+  main repo): per-boundary dirs (stress_balance incl. `step1_iter01.nc`
+  Picard iterates, basal_strength, age, energy, geometry, calving,
+  surface_ocean, hydrology, bed) + `meta.txt`, `parameters.csv`, `steps.csv`
+  — the Stage-3 reference data for `stage3/eqice.esm`.
+- **C++ bugs / config surprises (5 new, bugs.md #7–#11)** —
+  `Config::set_number()` stores declared-unit values (SI seconds → 31.5 Myr
+  dt hazard); udunits "years" = Julian 365.2425 d ≠ 365-d model year; default
+  `constants.ice.density` = 910 (not 917); `PointwiseIsostasy::init_impl()`
+  never sets `m_topg_last` (latent first-step anchor bug); max_timestep
+  reason is std::sort tie-breaking with equal restrictions.
+- **Next** — `stage3/eqice.esm` orchestration: mount the merged components by
+  reference, wire the §0 sequence with variable_map couplings, test each
+  substep against the full-model per-step dumps (PLAN.md §6.3/§6.4).
+
 ## Milestone 4 (continued) — Stage 2: subassembly phase launched (3 workers in flight)
 
 With all 12 leaf components merged (full native suite 3248/3248 + energy 104
