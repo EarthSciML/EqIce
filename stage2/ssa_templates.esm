@@ -128,7 +128,7 @@
       "params": ["u", "k"],
       "priority": 10,
       "match": {
-        "op": "D",
+        "op": "partial",
         "args": [
           {
             "op": "*",

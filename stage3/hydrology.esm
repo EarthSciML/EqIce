@@ -1,0 +1,1117 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "hydrology",
+    "description": "PISM's routing subglacial hydrology (stage 3 of the eqice project): till storage and transportable water, the water flux q = -K grad(R) W, upwind, with the conductivity K = k W^(alpha-1) |grad R|^(beta-2) regularized and the diffusion rho g K W of the water (hydrology::Routing). One substep is the legacy increment over its dt (update_Wtill, update_W), the hydrology_clip map is enforce_bounds, and cfl and diffusive are the substep limits; the run config subcycles leaf and map under those limits (QUESTIONS.md Q5). The time-averaged flux, a diagnostic, is not modelled. Reference implementation: PISM v2.3.2 (stage1/pism/src/hydrology/Routing.cc, Hydrology.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:hydrology"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "Routing": {
+      "operator_imports": [
+        {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
+        {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}
+      ],
+      "variables": {
+        "W": {
+          "type": "unknown",
+          "units": "m",
+          "default": 0.0,
+          "description": "Transportable subglacial water thickness (bwat).",
+          "shape": ["x", "y"]
+        },
+        "W_till": {
+          "type": "unknown",
+          "units": "m",
+          "default": 0.0,
+          "description": "Water stored in till (tillwat).",
+          "shape": ["x", "y"]
+        },
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "topg": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Bed elevation (from bed.topg; the ice bottom of grounded ice).",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "bmelt": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Combined basal melt rate of the step, ice equivalent (from sources.bmelt).",
+          "shape": ["x", "y"]
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "g": {
+          "type": "parameter",
+          "units": "m/s^2",
+          "default": 9.81,
+          "description": "Standard gravity (constants.standard_gravity)."
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (time_stepping.maximum_time_step, 1 yr of 365 days); seeds the step limits as PISM does."
+        },
+        "dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Length of the step being taken; the run config binds it (bind_dt)."
+        },
+        "rho_fresh": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 1000.0,
+          "description": "Fresh water density (constants.fresh_water.density)."
+        },
+        "k_cond": {
+          "type": "parameter",
+          "units": "m^3*s/kg",
+          "default": 0.001,
+          "description": "Hydraulic conductivity k of the flux law (hydrology.hydraulic_conductivity, m^(2 beta - alpha) s^(2 beta - 3) kg^(1 - beta); declared in the units of K, which the powers W^(alpha-1) and the regularized gradient make undeterminable)."
+        },
+        "alpha": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.25,
+          "description": "Thickness power in the flux (hydrology.thickness_power_in_flux)."
+        },
+        "beta": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.5,
+          "description": "Gradient power in the flux (hydrology.gradient_power_in_flux)."
+        },
+        "C_decay": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 3.1688764640818494e-11,
+          "description": "Till water decay rate, 1 mm/yr (hydrology.tillwat_decay_rate, udunits year)."
+        },
+        "W_till_max": {
+          "type": "parameter",
+          "units": "m",
+          "default": 2.0,
+          "description": "Maximum till water (hydrology.tillwat_max)."
+        },
+        "input": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Water input: the basal melt rate converted to water, rho_ice/rho_fresh bmelt, under ice; 0 elsewhere (compute_basal_melt_rate; no surface input).",
+          "shape": ["x", "y"]
+        },
+        "R": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Hydraulic potential without the water: overburden rho_ice g H plus rho_fresh g b, b the bed (grounded ice).",
+          "shape": ["x", "y"]
+        },
+        "R_e": {"type": "unknown", "units": "Pa", "description": "R of the east neighbour.", "shape": ["x", "y"]},
+        "R_w": {"type": "unknown", "units": "Pa", "description": "R of the west neighbour.", "shape": ["x", "y"]},
+        "R_n": {"type": "unknown", "units": "Pa", "description": "R of the north neighbour.", "shape": ["x", "y"]},
+        "R_s": {"type": "unknown", "units": "Pa", "description": "R of the south neighbour.", "shape": ["x", "y"]},
+        "R_ne": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "R of the north-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "R_nw": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "R of the north-west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "R_se": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "R of the south-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "W_e": {"type": "unknown", "units": "m", "description": "W of the east neighbour.", "shape": ["x", "y"]},
+        "W_w": {"type": "unknown", "units": "m", "description": "W of the west neighbour.", "shape": ["x", "y"]},
+        "W_n": {"type": "unknown", "units": "m", "description": "W of the north neighbour.", "shape": ["x", "y"]},
+        "W_s": {"type": "unknown", "units": "m", "description": "W of the south neighbour.", "shape": ["x", "y"]},
+        "mask_e": {"type": "unknown", "units": "1", "description": "mask of the east neighbour.", "shape": ["x", "y"]},
+        "mask_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "Ws_x": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Water thickness on the east face: the mean of grounded neighbours, the grounded side's value, or 0 (water_thickness_staggered, floating ice excluded).",
+          "shape": ["x", "y"]
+        },
+        "Ws_y": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Water thickness on the north face.",
+          "shape": ["x", "y"]
+        },
+        "K_x": {
+          "type": "unknown",
+          "units": "m^3*s/kg",
+          "description": "Conductivity on the east face k W^(alpha-1) (|grad R|^2 + 1)^((beta-2)/2), the gradient by Mahaffy's stencil (compute_conductivity).",
+          "shape": ["x", "y"]
+        },
+        "K_y": {
+          "type": "unknown",
+          "units": "m^3*s/kg",
+          "description": "Conductivity on the north face.",
+          "shape": ["x", "y"]
+        },
+        "V_x": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Water velocity through the east face -K dR/dx, 0 where the face has no water (compute_velocity).",
+          "shape": ["x", "y"]
+        },
+        "V_y": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Water velocity through the north face.",
+          "shape": ["x", "y"]
+        },
+        "Q_x": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Upwind advective water flux through the east face (advective_fluxes).",
+          "shape": ["x", "y"]
+        },
+        "Q_y": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Upwind advective water flux through the north face.",
+          "shape": ["x", "y"]
+        },
+        "D_x": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Water diffusivity on the east face rho_fresh g K W.",
+          "shape": ["x", "y"]
+        },
+        "D_y": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Water diffusivity on the north face.",
+          "shape": ["x", "y"]
+        },
+        "Q_x_w": {"type": "unknown", "units": "m^2/s", "description": "Q_x on the west face.", "shape": ["x", "y"]},
+        "D_x_w": {"type": "unknown", "units": "m^2/s", "description": "D_x on the west face.", "shape": ["x", "y"]},
+        "Q_y_s": {"type": "unknown", "units": "m^2/s", "description": "Q_y on the south face.", "shape": ["x", "y"]},
+        "D_y_s": {"type": "unknown", "units": "m^2/s", "description": "D_y on the south face.", "shape": ["x", "y"]},
+        "flow": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Change of W by flow: -div Q + div(D grad W) (W_change_due_to_flow).",
+          "shape": ["x", "y"]
+        },
+        "W_till_step": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Till water after a substep, clip(W_till + dt (input - C_decay), 0, W_till_max) (update_Wtill, water input added to the till).",
+          "shape": ["x", "y"]
+        },
+        "W_bounded": {
+          "type": "unknown",
+          "units": "m",
+          "description": "W after enforce_bounds: not negative, 0 on ice-free land and under floating ice and ocean. Source of the hydrology_clip map.",
+          "shape": ["x", "y"]
+        },
+        "W_till_bounded": {
+          "type": "unknown",
+          "units": "m",
+          "description": "W_till after enforce_bounds: in [0, W_till_max], 0 on ice-free land, W_till_max under ocean.",
+          "shape": ["x", "y"]
+        },
+        "cfl": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Advective limit of a substep, 0.95 * 0.5/(max|V_x|/dx + max|V_y|/dy + 1e-6) (max_timestep_W_cfl; the 1e-6 is PISM's, in 1/s), at most max_dt."
+        },
+        "diffusive": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Diffusive limit of a substep, 0.25/(rho_fresh g max(K W) (1/dx^2 + 1/dy^2)), or max_dt without water (max_timestep_W_diff)."
+        }
+      },
+      "equations": [
+        {
+          "lhs": "input",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "==",
+                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                },
+                {
+                  "op": "*",
+                  "args": [{"op": "/", "args": ["rho_ice", "rho_fresh"]}, {"op": "index", "args": ["bmelt", "i", "j"]}]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "R",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {"op": "*", "args": ["rho_ice", "g", {"op": "index", "args": ["H", "i", "j"]}]},
+                {"op": "*", "args": ["rho_fresh", "g", {"op": "index", "args": ["topg", "i", "j"]}]}
+              ]
+            }
+          }
+        },
+        {"lhs": "R_e", "rhs": {"op": "east", "args": ["R"]}},
+        {"lhs": "R_w", "rhs": {"op": "west", "args": ["R"]}},
+        {"lhs": "R_n", "rhs": {"op": "north", "args": ["R"]}},
+        {"lhs": "R_s", "rhs": {"op": "south", "args": ["R"]}},
+        {"lhs": "R_ne", "rhs": {"op": "east", "args": ["R_n"]}},
+        {"lhs": "R_nw", "rhs": {"op": "west", "args": ["R_n"]}},
+        {"lhs": "R_se", "rhs": {"op": "east", "args": ["R_s"]}},
+        {"lhs": "W_e", "rhs": {"op": "east", "args": ["W"]}},
+        {"lhs": "W_w", "rhs": {"op": "west", "args": ["W"]}},
+        {"lhs": "W_n", "rhs": {"op": "north", "args": ["W"]}},
+        {"lhs": "W_s", "rhs": {"op": "south", "args": ["W"]}},
+        {"lhs": "mask_e", "rhs": {"op": "east", "args": ["mask"]}},
+        {"lhs": "mask_n", "rhs": {"op": "north", "args": ["mask"]}},
+        {
+          "lhs": "Ws_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 2.0]},
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}, 2.0]},
+                    {
+                      "op": "*",
+                      "args": [
+                        0.5,
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["W", "i", "j"]}, {"op": "index", "args": ["W_e", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {"op": "index", "args": ["W", "i", "j"]}
+                  ]
+                },
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}, 2.0]},
+                    {"op": "index", "args": ["W_e", "i", "j"]},
+                    0.0
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Ws_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 2.0]},
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}, 2.0]},
+                    {
+                      "op": "*",
+                      "args": [
+                        0.5,
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["W", "i", "j"]}, {"op": "index", "args": ["W_n", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {"op": "index", "args": ["W", "i", "j"]}
+                  ]
+                },
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}, 2.0]},
+                    {"op": "index", "args": ["W_n", "i", "j"]},
+                    0.0
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "K_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                "k_cond",
+                {
+                  "op": "^",
+                  "args": [{"op": "index", "args": ["Ws_x", "i", "j"]}, {"op": "-", "args": ["alpha", 1.0]}]
+                },
+                {
+                  "op": "^",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [
+                            {
+                              "op": "^",
+                              "args": [
+                                {
+                                  "op": "/",
+                                  "args": [
+                                    {
+                                      "op": "-",
+                                      "args": [{"op": "index", "args": ["R_e", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
+                                    },
+                                    "dx"
+                                  ]
+                                },
+                                2
+                              ]
+                            },
+                            {
+                              "op": "^",
+                              "args": [
+                                {
+                                  "op": "/",
+                                  "args": [
+                                    {
+                                      "op": "-",
+                                      "args": [
+                                        {
+                                          "op": "+",
+                                          "args": [{"op": "index", "args": ["R_ne", "i", "j"]}, {"op": "index", "args": ["R_n", "i", "j"]}]
+                                        },
+                                        {
+                                          "op": "+",
+                                          "args": [{"op": "index", "args": ["R_se", "i", "j"]}, {"op": "index", "args": ["R_s", "i", "j"]}]
+                                        }
+                                      ]
+                                    },
+                                    {"op": "*", "args": [4.0, "dy"]}
+                                  ]
+                                },
+                                2
+                              ]
+                            }
+                          ]
+                        },
+                        {"op": "ifelse", "args": [{"op": "<", "args": ["beta", 2.0]}, 1.0, 0.0]}
+                      ]
+                    },
+                    {"op": "/", "args": [{"op": "-", "args": ["beta", 2.0]}, 2.0]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "K_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                "k_cond",
+                {
+                  "op": "^",
+                  "args": [{"op": "index", "args": ["Ws_y", "i", "j"]}, {"op": "-", "args": ["alpha", 1.0]}]
+                },
+                {
+                  "op": "^",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [
+                            {
+                              "op": "^",
+                              "args": [
+                                {
+                                  "op": "/",
+                                  "args": [
+                                    {
+                                      "op": "-",
+                                      "args": [
+                                        {
+                                          "op": "+",
+                                          "args": [{"op": "index", "args": ["R_ne", "i", "j"]}, {"op": "index", "args": ["R_e", "i", "j"]}]
+                                        },
+                                        {
+                                          "op": "+",
+                                          "args": [{"op": "index", "args": ["R_nw", "i", "j"]}, {"op": "index", "args": ["R_w", "i", "j"]}]
+                                        }
+                                      ]
+                                    },
+                                    {"op": "*", "args": [4.0, "dx"]}
+                                  ]
+                                },
+                                2
+                              ]
+                            },
+                            {
+                              "op": "^",
+                              "args": [
+                                {
+                                  "op": "/",
+                                  "args": [
+                                    {
+                                      "op": "-",
+                                      "args": [{"op": "index", "args": ["R_n", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
+                                    },
+                                    "dy"
+                                  ]
+                                },
+                                2
+                              ]
+                            }
+                          ]
+                        },
+                        {"op": "ifelse", "args": [{"op": "<", "args": ["beta", 2.0]}, 1.0, 0.0]}
+                      ]
+                    },
+                    {"op": "/", "args": [{"op": "-", "args": ["beta", 2.0]}, 2.0]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "V_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": ">", "args": [{"op": "index", "args": ["Ws_x", "i", "j"]}, 0.0]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["K_x", "i", "j"]},
+                        {
+                          "op": "/",
+                          "args": [
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["R_e", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
+                            },
+                            "dx"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "V_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": ">", "args": [{"op": "index", "args": ["Ws_y", "i", "j"]}, 0.0]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["K_y", "i", "j"]},
+                        {
+                          "op": "/",
+                          "args": [
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["R_n", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
+                            },
+                            "dy"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Q_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {"op": "index", "args": ["V_x", "i", "j"]},
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["V_x", "i", "j"]}, 0.0]},
+                    {"op": "index", "args": ["W", "i", "j"]},
+                    {"op": "index", "args": ["W_e", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Q_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {"op": "index", "args": ["V_y", "i", "j"]},
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["V_y", "i", "j"]}, 0.0]},
+                    {"op": "index", "args": ["W", "i", "j"]},
+                    {"op": "index", "args": ["W_n", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "D_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                "rho_fresh",
+                "g",
+                {"op": "index", "args": ["K_x", "i", "j"]},
+                {"op": "index", "args": ["Ws_x", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "D_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                "rho_fresh",
+                "g",
+                {"op": "index", "args": ["K_y", "i", "j"]},
+                {"op": "index", "args": ["Ws_y", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {"lhs": "Q_x_w", "rhs": {"op": "west", "args": ["Q_x"]}},
+        {"lhs": "D_x_w", "rhs": {"op": "west", "args": ["D_x"]}},
+        {"lhs": "Q_y_s", "rhs": {"op": "south", "args": ["Q_y"]}},
+        {"lhs": "D_y_s", "rhs": {"op": "south", "args": ["D_y"]}},
+        {
+          "lhs": "flow",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [
+                        {
+                          "op": "/",
+                          "args": [
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["Q_x", "i", "j"]}, {"op": "index", "args": ["Q_x_w", "i", "j"]}]
+                            },
+                            "dx"
+                          ]
+                        },
+                        {
+                          "op": "/",
+                          "args": [
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["Q_y", "i", "j"]}, {"op": "index", "args": ["Q_y_s", "i", "j"]}]
+                            },
+                            "dy"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["D_x", "i", "j"]},
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["W_e", "i", "j"]}, {"op": "index", "args": ["W", "i", "j"]}]
+                            }
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["D_x_w", "i", "j"]},
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["W", "i", "j"]}, {"op": "index", "args": ["W_w", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {"op": "*", "args": ["dx", "dx"]}
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["D_y", "i", "j"]},
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["W_n", "i", "j"]}, {"op": "index", "args": ["W", "i", "j"]}]
+                            }
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["D_y_s", "i", "j"]},
+                            {
+                              "op": "-",
+                              "args": [{"op": "index", "args": ["W", "i", "j"]}, {"op": "index", "args": ["W_s", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {"op": "*", "args": ["dy", "dy"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "W_till_step",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "min",
+              "args": [
+                {
+                  "op": "max",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [
+                        {"op": "index", "args": ["W_till", "i", "j"]},
+                        {
+                          "op": "*",
+                          "args": ["dt", {"op": "-", "args": [{"op": "index", "args": ["input", "i", "j"]}, "C_decay"]}]
+                        }
+                      ]
+                    },
+                    0.0
+                  ]
+                },
+                "W_till_max"
+              ]
+            }
+          }
+        },
+        {
+          "_comment": "Till storage as the legacy increment of a substep (a ForwardEuler leaf with dt step reproduces update_Wtill).",
+          "lhs": {"op": "D", "args": ["W_till"], "wrt": "t"},
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [{"op": "index", "args": ["W_till_step", "i", "j"]}, {"op": "index", "args": ["W_till", "i", "j"]}]
+                },
+                "dt"
+              ]
+            }
+          }
+        },
+        {
+          "_comment": "Transportable water: input less what the till takes, plus flow (update_W).",
+          "lhs": {"op": "D", "args": ["W"], "wrt": "t"},
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {"op": "index", "args": ["input", "i", "j"]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["W_till_step", "i", "j"]}, {"op": "index", "args": ["W_till", "i", "j"]}]
+                        },
+                        "dt"
+                      ]
+                    }
+                  ]
+                },
+                {"op": "index", "args": ["flow", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "W_bounded",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 0.0]},
+                    {"op": ">=", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 3.0]}
+                  ]
+                },
+                0.0,
+                {"op": "max", "args": [{"op": "index", "args": ["W", "i", "j"]}, 0.0]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "W_till_bounded",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 0.0]},
+                0.0,
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 3.0]},
+                    "W_till_max",
+                    {
+                      "op": "min",
+                      "args": [{"op": "max", "args": [{"op": "index", "args": ["W_till", "i", "j"]}, 0.0]}, "W_till_max"]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "cfl",
+          "rhs": {
+            "op": "min",
+            "args": [
+              "max_dt",
+              {
+                "op": "/",
+                "args": [
+                  0.475,
+                  {
+                    "op": "+",
+                    "args": [
+                      {
+                        "op": "/",
+                        "args": [
+                          {
+                            "op": "faq",
+                            "args": [],
+                            "output_idx": [],
+                            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                            "expr": {"op": "abs", "args": [{"op": "index", "args": ["V_x", "i", "j"]}]},
+                            "reduce": "max"
+                          },
+                          "dx"
+                        ]
+                      },
+                      {
+                        "op": "/",
+                        "args": [
+                          {
+                            "op": "faq",
+                            "args": [],
+                            "output_idx": [],
+                            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                            "expr": {"op": "abs", "args": [{"op": "index", "args": ["V_y", "i", "j"]}]},
+                            "reduce": "max"
+                          },
+                          "dy"
+                        ]
+                      },
+                      1e-06
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "lhs": "diffusive",
+          "rhs": {
+            "op": "ifelse",
+            "args": [
+              {
+                "op": ">",
+                "args": [
+                  {
+                    "op": "max",
+                    "args": [
+                      {
+                        "op": "faq",
+                        "args": [],
+                        "output_idx": [],
+                        "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                        "expr": {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["K_x", "i", "j"]}, {"op": "index", "args": ["Ws_x", "i", "j"]}]
+                        },
+                        "reduce": "max"
+                      },
+                      {
+                        "op": "faq",
+                        "args": [],
+                        "output_idx": [],
+                        "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                        "expr": {
+                          "op": "*",
+                          "args": [{"op": "index", "args": ["K_y", "i", "j"]}, {"op": "index", "args": ["Ws_y", "i", "j"]}]
+                        },
+                        "reduce": "max"
+                      }
+                    ]
+                  },
+                  0.0
+                ]
+              },
+              {
+                "op": "min",
+                "args": [
+                  "max_dt",
+                  {
+                    "op": "/",
+                    "args": [
+                      0.25,
+                      {
+                        "op": "*",
+                        "args": [
+                          "rho_fresh",
+                          "g",
+                          {
+                            "op": "max",
+                            "args": [
+                              {
+                                "op": "faq",
+                                "args": [],
+                                "output_idx": [],
+                                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                                "expr": {
+                                  "op": "*",
+                                  "args": [{"op": "index", "args": ["K_x", "i", "j"]}, {"op": "index", "args": ["Ws_x", "i", "j"]}]
+                                },
+                                "reduce": "max"
+                              },
+                              {
+                                "op": "faq",
+                                "args": [],
+                                "output_idx": [],
+                                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                                "expr": {
+                                  "op": "*",
+                                  "args": [{"op": "index", "args": ["K_y", "i", "j"]}, {"op": "index", "args": ["Ws_y", "i", "j"]}]
+                                },
+                                "reduce": "max"
+                              }
+                            ]
+                          },
+                          {
+                            "op": "+",
+                            "args": [
+                              {"op": "/", "args": [1.0, {"op": "*", "args": ["dx", "dx"]}]},
+                              {"op": "/", "args": [1.0, {"op": "*", "args": ["dy", "dy"]}]}
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "max_dt"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

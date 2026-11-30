@@ -1,0 +1,369 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "age",
+    "description": "PISM's ice age (stage 3 of the eqice project) on the storage levels: d(age)/dt + u . grad(age) = 1 with first-order upwinding, the vertical term the column summand and the horizontal term the stencil summand (AgeColumnSystem::solve: vertical implicit, horizontal explicit at the old time), and the age_boundary map that sets age 0 at the surface, above it, at an upwelling base and in ice-free columns before the step. Reference implementation: PISM v2.3.2 (stage1/pism/src/age/AgeColumnSystem.cc, AgeModel.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:age"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "Age": {
+      "operator_imports": [
+        {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
+        {"ref": "../stage2/age_templates.esm"}
+      ],
+      "variables": {
+        "age": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Ice age on the storage levels (61 levels, as energy; QUESTIONS.md Q1).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "u3": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, x component, stored after the SSA solve (from sb.u3).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, y component, stored after the SSA solve (from sb.v3).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "w3": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, vertical component, stored after the SSA solve (from sb.w3).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "dz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 66.66666666666667,
+          "description": "Storage-level spacing Lz/(Mz - 1)."
+        },
+        "z": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Height of the storage levels above the base, (k - 1) dz.",
+          "shape": ["zlev"]
+        },
+        "K": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Index (1-based) of the top level inside the ice (PISM's ks + 1); 1 for an ice-free column.",
+          "shape": ["x", "y"]
+        },
+        "solved": {
+          "type": "unknown",
+          "units": "1",
+          "description": "1 on the rows AgeColumnSystem solves for: below the top ice level of an ice-covered column, without the base where the ice moves up (w > 0 at the base: age 0 there).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "vertical": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Vertical advection -w d(age)/dz, first-order upwind (implicit in AgeColumnSystem::solve); at the base, where w <= 0, from the level above.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_e": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the east neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_w": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the west neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_n": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the north neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_s": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the south neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "horizontal": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Horizontal advection -(u d(age)/dx + v d(age)/dy), first-order upwind from the neighbour columns (explicit in AgeColumnSystem::solve).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "aging": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Ice ages one second per second on the rows solved.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_bc": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age with the Dirichlet rows set (source of the age_boundary map): 0 at the top ice level and above, at the base where w > 0, and in ice-free columns.",
+          "shape": ["x", "y", "zlev"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "z",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "zlev"}},
+            "expr": {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz"]}
+          }
+        },
+        {
+          "lhs": "K",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "faq",
+              "args": [],
+              "output_idx": [],
+              "ranges": {"k": {"from": "zlev"}},
+              "expr": {
+                "op": "ifelse",
+                "args": [
+                  {
+                    "op": "<=",
+                    "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["H", "i", "j"]}]
+                  },
+                  1.0,
+                  0.0
+                ]
+              }
+            }
+          }
+        },
+        {
+          "lhs": "solved",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "<", "args": ["k", {"op": "index", "args": ["K", "i", "j"]}]},
+                    {"op": ">", "args": [{"op": "index", "args": ["K", "i", "j"]}, 1.0]},
+                    {
+                      "op": "or",
+                      "args": [
+                        {"op": ">", "args": ["k", 1]},
+                        {"op": "<=", "args": [{"op": "index", "args": ["w3", "i", "j", 1]}, 0.0]}
+                      ]
+                    }
+                  ]
+                },
+                1.0,
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "vertical",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["solved", "i", "j", "k"]}, 1.0]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "ifelse",
+                      "args": [
+                        {
+                          "op": "or",
+                          "args": [
+                            {"op": "==", "args": ["k", 1]},
+                            {"op": "<", "args": [{"op": "index", "args": ["w3", "i", "j", "k"]}, 0.0]}
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["w3", "i", "j", "k"]},
+                            {
+                              "op": "/",
+                              "args": [
+                                {
+                                  "op": "-",
+                                  "args": [
+                                    {"op": "index", "args": ["age", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                    {"op": "index", "args": ["age", "i", "j", "k"]}
+                                  ]
+                                },
+                                "dz"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["w3", "i", "j", "k"]},
+                            {
+                              "op": "/",
+                              "args": [
+                                {
+                                  "op": "-",
+                                  "args": [
+                                    {"op": "index", "args": ["age", "i", "j", "k"]},
+                                    {"op": "index", "args": ["age", "i", "j", {"op": "-", "args": ["k", 1]}]}
+                                  ]
+                                },
+                                "dz"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {"lhs": "age_e", "rhs": {"op": "east3", "args": ["age"]}},
+        {"lhs": "age_w", "rhs": {"op": "west3", "args": ["age"]}},
+        {"lhs": "age_n", "rhs": {"op": "north3", "args": ["age"]}},
+        {"lhs": "age_s", "rhs": {"op": "south3", "args": ["age"]}},
+        {
+          "lhs": "horizontal",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["solved", "i", "j", "k"]}, 1.0]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "age_horizontal_advection",
+                      "args": [
+                        {"op": "index", "args": ["age", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_w", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_e", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_s", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_n", "i", "j", "k"]},
+                        {"op": "index", "args": ["u3", "i", "j", "k"]},
+                        {"op": "index", "args": ["v3", "i", "j", "k"]}
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "aging",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {"op": "index", "args": ["solved", "i", "j", "k"]}
+          }
+        },
+        {
+          "_comment": "Age transport: d(age)/dt + u . grad(age) = 1, column, stencil and pointwise summands.",
+          "lhs": {"op": "D", "args": ["age"], "wrt": "t"},
+          "rhs": {"op": "+", "args": ["vertical", "horizontal", "aging"]}
+        },
+        {
+          "lhs": "age_bc",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["K", "i", "j"]}, 1.0]},
+                    {"op": ">=", "args": ["k", {"op": "index", "args": ["K", "i", "j"]}]},
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "==", "args": ["k", 1]},
+                        {"op": ">", "args": [{"op": "index", "args": ["w3", "i", "j", 1]}, 0.0]}
+                      ]
+                    }
+                  ]
+                },
+                0.0,
+                {"op": "index", "args": ["age", "i", "j", "k"]}
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

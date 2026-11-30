@@ -10,7 +10,7 @@
       "params": ["K", "E_f"],
       "priority": 10,
       "match": {
-        "op": "D",
+        "op": "partial",
         "args": [
           {
             "op": "*",
