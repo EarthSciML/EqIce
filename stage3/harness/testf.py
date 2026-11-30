@@ -52,7 +52,7 @@ def run_stages(out, N, names=None):
     i0, j0 = full_window(N)
     results = {}
     for n in STEPS:
-        for name in names or STAGES:
+        for name in names or [s for s in os.environ.get("EQICE_TESTF_STAGES", ",".join(STAGES)).split(",") if s]:
             d = os.path.join(out, f"stage_{name}_step{n}")
             t0 = time.time()
             border = 0 if N == 31 else None

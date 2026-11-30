@@ -422,71 +422,78 @@
             "output_idx": ["i", "j"],
             "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
             "expr": {
-              "op": "*",
+              "op": "ifelse",
               "args": [
-                "k_cond",
+                {"op": ">", "args": [{"op": "index", "args": ["Ws_x", "i", "j"]}, 0.0]},
                 {
-                  "op": "^",
-                  "args": [{"op": "index", "args": ["Ws_x", "i", "j"]}, {"op": "-", "args": ["alpha", 1.0]}]
-                },
-                {
-                  "op": "^",
+                  "op": "*",
                   "args": [
+                    "k_cond",
                     {
-                      "op": "+",
+                      "op": "^",
+                      "args": [{"op": "index", "args": ["Ws_x", "i", "j"]}, {"op": "-", "args": ["alpha", 1.0]}]
+                    },
+                    {
+                      "op": "^",
                       "args": [
                         {
                           "op": "+",
                           "args": [
                             {
-                              "op": "^",
+                              "op": "+",
                               "args": [
                                 {
-                                  "op": "/",
+                                  "op": "^",
                                   "args": [
                                     {
-                                      "op": "-",
-                                      "args": [{"op": "index", "args": ["R_e", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
-                                    },
-                                    "dx"
-                                  ]
-                                },
-                                2
-                              ]
-                            },
-                            {
-                              "op": "^",
-                              "args": [
-                                {
-                                  "op": "/",
-                                  "args": [
-                                    {
-                                      "op": "-",
+                                      "op": "/",
                                       "args": [
                                         {
-                                          "op": "+",
-                                          "args": [{"op": "index", "args": ["R_ne", "i", "j"]}, {"op": "index", "args": ["R_n", "i", "j"]}]
+                                          "op": "-",
+                                          "args": [{"op": "index", "args": ["R_e", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
                                         },
-                                        {
-                                          "op": "+",
-                                          "args": [{"op": "index", "args": ["R_se", "i", "j"]}, {"op": "index", "args": ["R_s", "i", "j"]}]
-                                        }
+                                        "dx"
                                       ]
                                     },
-                                    {"op": "*", "args": [4.0, "dy"]}
+                                    2
                                   ]
                                 },
-                                2
+                                {
+                                  "op": "^",
+                                  "args": [
+                                    {
+                                      "op": "/",
+                                      "args": [
+                                        {
+                                          "op": "-",
+                                          "args": [
+                                            {
+                                              "op": "+",
+                                              "args": [{"op": "index", "args": ["R_ne", "i", "j"]}, {"op": "index", "args": ["R_n", "i", "j"]}]
+                                            },
+                                            {
+                                              "op": "+",
+                                              "args": [{"op": "index", "args": ["R_se", "i", "j"]}, {"op": "index", "args": ["R_s", "i", "j"]}]
+                                            }
+                                          ]
+                                        },
+                                        {"op": "*", "args": [4.0, "dy"]}
+                                      ]
+                                    },
+                                    2
+                                  ]
+                                }
                               ]
-                            }
+                            },
+                            {"op": "ifelse", "args": [{"op": "<", "args": ["beta", 2.0]}, 1.0, 0.0]}
                           ]
                         },
-                        {"op": "ifelse", "args": [{"op": "<", "args": ["beta", 2.0]}, 1.0, 0.0]}
+                        {"op": "/", "args": [{"op": "-", "args": ["beta", 2.0]}, 2.0]}
                       ]
-                    },
-                    {"op": "/", "args": [{"op": "-", "args": ["beta", 2.0]}, 2.0]}
+                    }
                   ]
-                }
+                },
+                0.0
               ]
             }
           }
@@ -499,71 +506,78 @@
             "output_idx": ["i", "j"],
             "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
             "expr": {
-              "op": "*",
+              "op": "ifelse",
               "args": [
-                "k_cond",
+                {"op": ">", "args": [{"op": "index", "args": ["Ws_y", "i", "j"]}, 0.0]},
                 {
-                  "op": "^",
-                  "args": [{"op": "index", "args": ["Ws_y", "i", "j"]}, {"op": "-", "args": ["alpha", 1.0]}]
-                },
-                {
-                  "op": "^",
+                  "op": "*",
                   "args": [
+                    "k_cond",
                     {
-                      "op": "+",
+                      "op": "^",
+                      "args": [{"op": "index", "args": ["Ws_y", "i", "j"]}, {"op": "-", "args": ["alpha", 1.0]}]
+                    },
+                    {
+                      "op": "^",
                       "args": [
                         {
                           "op": "+",
                           "args": [
                             {
-                              "op": "^",
+                              "op": "+",
                               "args": [
                                 {
-                                  "op": "/",
+                                  "op": "^",
                                   "args": [
                                     {
-                                      "op": "-",
+                                      "op": "/",
                                       "args": [
                                         {
-                                          "op": "+",
-                                          "args": [{"op": "index", "args": ["R_ne", "i", "j"]}, {"op": "index", "args": ["R_e", "i", "j"]}]
+                                          "op": "-",
+                                          "args": [
+                                            {
+                                              "op": "+",
+                                              "args": [{"op": "index", "args": ["R_ne", "i", "j"]}, {"op": "index", "args": ["R_e", "i", "j"]}]
+                                            },
+                                            {
+                                              "op": "+",
+                                              "args": [{"op": "index", "args": ["R_nw", "i", "j"]}, {"op": "index", "args": ["R_w", "i", "j"]}]
+                                            }
+                                          ]
                                         },
-                                        {
-                                          "op": "+",
-                                          "args": [{"op": "index", "args": ["R_nw", "i", "j"]}, {"op": "index", "args": ["R_w", "i", "j"]}]
-                                        }
+                                        {"op": "*", "args": [4.0, "dx"]}
                                       ]
                                     },
-                                    {"op": "*", "args": [4.0, "dx"]}
+                                    2
                                   ]
                                 },
-                                2
-                              ]
-                            },
-                            {
-                              "op": "^",
-                              "args": [
                                 {
-                                  "op": "/",
+                                  "op": "^",
                                   "args": [
                                     {
-                                      "op": "-",
-                                      "args": [{"op": "index", "args": ["R_n", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
+                                      "op": "/",
+                                      "args": [
+                                        {
+                                          "op": "-",
+                                          "args": [{"op": "index", "args": ["R_n", "i", "j"]}, {"op": "index", "args": ["R", "i", "j"]}]
+                                        },
+                                        "dy"
+                                      ]
                                     },
-                                    "dy"
+                                    2
                                   ]
-                                },
-                                2
+                                }
                               ]
-                            }
+                            },
+                            {"op": "ifelse", "args": [{"op": "<", "args": ["beta", 2.0]}, 1.0, 0.0]}
                           ]
                         },
-                        {"op": "ifelse", "args": [{"op": "<", "args": ["beta", 2.0]}, 1.0, 0.0]}
+                        {"op": "/", "args": [{"op": "-", "args": ["beta", 2.0]}, 2.0]}
                       ]
-                    },
-                    {"op": "/", "args": [{"op": "-", "args": ["beta", 2.0]}, 2.0]}
+                    }
                   ]
-                }
+                },
+                0.0
               ]
             }
           }
