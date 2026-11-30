@@ -1,10 +1,10 @@
 {
-  "esm": "1.0.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "basal_templates",
     "description": "Expression-template library for the PISM basal-strength component (stage 2 of the eqice project). Carries the Mohr-Coulomb till pointwise map (effective pressure N_till = min(P, N0 (delta P / N0)^s 10^((e0/Cc)(1-s))), yield stress tauc = c0 + tan(phi) N_till, and its inverse till friction angle), the overburden pressure, and the three IceBasalResistance drag laws with their derivatives with respect to alpha = 0.5 |v|^2 (plastic, pseudo-plastic, and regularized Coulomb; each law a separate template so the SSA component can import the one selected by stress_balance.ssa.basal_drag.law -- PISM's default SSA uses the purely-plastic law with the 0.01 m/yr Schoof regularization). Free names in template bodies (W_till_max, till_cohesion, N0, e0, Cc, rho_ice, ...) resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/basalstrength/MohrCoulombPointwise.cc, MohrCoulombYieldStress.cc, basal_resistance.cc)."
   },
-  "expression_templates": {
+  "operators": {
     "overburden_pressure": {
       "description": "Ice overburden pressure P = rho_ice * g * H (MohrCoulombYieldStress::update_impl).",
       "params": ["rho_ice", "g", "H"],

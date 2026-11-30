@@ -1,0 +1,100 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "column_interpolation",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3"],
+    "description": "PISM's ColumnInterpolation between the storage levels zlev and the fine levels lev_f of its column solves (stage 3 of the eqice project; src/util/ColumnInterpolation.cc, linear interpolation, which PISM uses for equally spaced storage levels). The consuming model declares the index maps and weights: m_c2f[k] (1-based storage level at or below fine level k), w_c2f[k] (its weight), m_f2c[l] (fine level at or below storage level l), w_f2c[l], and NZ."
+  },
+  "operators": {
+    "coarse_to_fine": {
+      "description": "coarse_to_fine_linear: a storage-level field X over x * y * zlev on the fine levels, interpolated linearly up to the column's top ice level K (1-based) and taken from the storage level below above it (and at the top storage level).",
+      "params": ["X", "K"],
+      "body": {
+        "op": "faq",
+        "args": [],
+        "output_idx": ["i", "j", "k"],
+        "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+        "expr": {
+          "op": "ifelse",
+          "args": [
+            {
+              "op": "or",
+              "args": [
+                {"op": ">", "args": ["k", {"op": "index", "args": ["K", "i", "j"]}]},
+                {"op": "==", "args": [{"op": "index", "args": ["m_c2f", "k"]}, "NZ"]}
+              ]
+            },
+            {"op": "index", "args": ["X", "i", "j", {"op": "index", "args": ["m_c2f", "k"]}]},
+            {
+              "op": "+",
+              "args": [
+                {"op": "index", "args": ["X", "i", "j", {"op": "index", "args": ["m_c2f", "k"]}]},
+                {
+                  "op": "*",
+                  "args": [
+                    {"op": "index", "args": ["w_c2f", "k"]},
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "index",
+                          "args": [
+                            "X",
+                            "i",
+                            "j",
+                            {"op": "min", "args": [{"op": "+", "args": [{"op": "index", "args": ["m_c2f", "k"]}, 1]}, "NZ"]}
+                          ]
+                        },
+                        {"op": "index", "args": ["X", "i", "j", {"op": "index", "args": ["m_c2f", "k"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "fine_to_coarse": {
+      "description": "fine_to_coarse: a fine-level field Y over x * y * lev_f on the storage levels, interpolated linearly, the top storage level taken from the fine level at or below it.",
+      "params": ["Y"],
+      "body": {
+        "op": "faq",
+        "args": [],
+        "output_idx": ["i", "j", "l"],
+        "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "l": {"from": "zlev"}},
+        "expr": {
+          "op": "ifelse",
+          "args": [
+            {"op": "<", "args": ["l", "NZ"]},
+            {
+              "op": "+",
+              "args": [
+                {"op": "index", "args": ["Y", "i", "j", {"op": "index", "args": ["m_f2c", "l"]}]},
+                {
+                  "op": "*",
+                  "args": [
+                    {"op": "index", "args": ["w_f2c", "l"]},
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "index",
+                          "args": ["Y", "i", "j", {"op": "+", "args": [{"op": "index", "args": ["m_f2c", "l"]}, 1]}]
+                        },
+                        {"op": "index", "args": ["Y", "i", "j", {"op": "index", "args": ["m_f2c", "l"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {"op": "index", "args": ["Y", "i", "j", {"op": "index", "args": ["m_f2c", "NZ"]}]}
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "esm": "1.1.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "geometry_templates",
     "description": "Expression-template library for the PISM geometry (mass continuity) component (stage 2 of the eqice project): the flux-limited finite-volume discretization of the mass-continuity equation dH/dt = -div(Q) of GeometryEvolution::flow_step -- first-order upwind advective face fluxes with the iciness-weighted face velocity, the mask-based face-flux limiting (limit_advective_flux / limit_diffusive_flux), and the staggered-grid flux divergence with the zero-flux outer boundary -- plus the pointwise helpers of GeometryEvolution::source_term_step (effective_change) and of the geometry update (cell mask and surface from thickness, part_grid_threshold_thickness). This file declares the 2-D cartesian grid contract itself (metaparameters NX, NY and index sets x, y) rather than importing the cartesian_uniform_1d grid library of EarthSciDiscretizations, because the PISM stencil is 2-D with a STAGGERED (edge) flux layout and a mask-dependent face limiter that the 1-D rules do not cover; the two divergence rules below are the documented starting point for a future 2-D staggered-grid rule PR to EarthSciDiscretizations (they follow the rule contracts of grids/cartesian_uniform_1d/rules: match-scoped, free names dx/dy resolving in the consuming model). Free names in template bodies (constants and parameters such as dx, dy, NX, NY, qx, u, v, H, mask_in, ...) resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/geometry/GeometryEvolution.cc: compute_interface_fluxes, limit_advective_flux, limit_diffusive_flux, compute_flux_divergence, effective_change; util/Mask.cc; geometry/part_grid_threshold_thickness.cc).",
@@ -14,7 +14,7 @@
     "x": { "kind": "interval", "size": "NX" },
     "y": { "kind": "interval", "size": "NY" }
   },
-  "expression_templates": {
+  "operators": {
     "pism_icy": {
       "description": "PISM mask predicate 'icy' (util/Mask.hh mask::icy): 1 for grounded ice (mask 2) or floating ice (mask 3), 0 for ice-free bedrock (0) and ice-free ocean (4).",
       "params": ["m"],
@@ -157,7 +157,7 @@
     "pism_flow_divergence_x": {
       "description": "x-component of the finite-volume flux divergence on the PISM staggered grid, matching D(Q, wrt: x) at default priority: div_x Q = (Q(i,j) - Q(i-1,j))/dx, where Q(i,j) is the flux through the EAST face of cell (i,j) (the PISM staggered layout: output(i,j,0) sits on the edge between cells i and i+1, so cell (i,j)'s east face flux is Q(i,j) and its west face flux is Q(i-1,j); GeometryEvolution::compute_flux_divergence divQ = (Q.e - Q.w)/dx + (Q.n - Q.s)/dy with flux.star(i,j) = {e: Q(i,j,0), w: Q(i-1,j,0), n: Q(i,j,1), s: Q(i,j-1,1)}). The west face of the first column (i = 1) is the domain boundary, whose flux is 0 (the mask limiter zeroes every flux on the outer ring of the ice-free test-F domain; the general boundary closure for the future EarthSciDiscretizations PR is the zero-flux/ice-free-wall of the PISM ghost mask). Match-scoped with where {Q:{shape:[x,y]}} so it fires only on this grid's x-shaped 2-D fields. `dx` is a free name resolving to the consuming model's spacing. This is the discrete form of -dH/dt's x-term that telescopes to zero over the closed domain (sum over i of (Q(i,j) - Q(i-1,j)) = Q(NX,j) - Q(0,j) = 0 - 0).",
       "params": ["Q"],
-      "match": { "op": "D", "args": ["Q"], "wrt": "x" },
+      "match": { "op": "partial", "args": ["Q"], "wrt": "x" },
       "where": { "Q": { "shape": ["x", "y"] } },
       "body": {
         "op": "makearray",
@@ -197,7 +197,7 @@
     "pism_flow_divergence_y": {
       "description": "y-component of the finite-volume flux divergence on the PISM staggered grid, matching D(Q, wrt: y): div_y Q = (Q(i,j) - Q(i,j-1))/dy, where Q(i,j) is the flux through the NORTH face of cell (i,j) (the PISM staggered layout: output(i,j,1) sits on the edge between cells j and j+1; GeometryEvolution::compute_flux_divergence). The south face of the first row (j = 1) is the domain boundary with flux 0 (zero-flux outer ring, see pism_flow_divergence_x). Match-scoped with where {Q:{shape:[x,y]}}. `dy` is a free name resolving to the consuming model's spacing.",
       "params": ["Q"],
-      "match": { "op": "D", "args": ["Q"], "wrt": "y" },
+      "match": { "op": "partial", "args": ["Q"], "wrt": "y" },
       "where": { "Q": { "shape": ["x", "y"] } },
       "body": {
         "op": "makearray",

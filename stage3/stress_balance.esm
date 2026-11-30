@@ -1,0 +1,138 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "stress_balance",
+    "description": "The stress-balance fields PISM stores once per step, right after the SSA solve (stage 3 of the eqice project): StressBalance::update computes the advective velocity, the SIA diffusive flux and its largest diffusivity, the basal frictional heating, the 3-D velocities and the strain heating, and every later stage of IceModel::step reads those stored fields. The run config's stress_balance map copies the SSA and SIA observeds into these parameters (QUESTIONS.md Q2). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/StressBalance.cc, timestepping.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:stress_balance"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "StressBalance": {
+      "operator_imports": [{"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}],
+      "variables": {
+        "u_adv": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Advective velocity, x component, stored after the SSA solve (map stress_balance, from ssa.u_pp). Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "v_adv": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Advective velocity, y component (from ssa.v_pp). Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "q_x": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "SIA diffusive flux through the east face (from sia.q_x). Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "q_y": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "SIA diffusive flux through the north face (from sia.q_y). Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "F_b": {
+          "type": "unknown",
+          "units": "W/m^2",
+          "default": 0.0,
+          "description": "Basal frictional heating (from ssa.F_b). Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "u3": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, x component (from sia.u3), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, y component (from sia.v3), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "w3": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Vertical ice velocity (from sia.w3), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "sigma": {
+          "type": "unknown",
+          "units": "W/m^3",
+          "default": 0.0,
+          "description": "Volumetric strain heating (from sia.strain_heating), stored after the SSA solve. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "dz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 66.66666666666667,
+          "description": "Storage-level spacing Lz/(Mz - 1)."
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (time_stepping.maximum_time_step, 1 yr of 365 days); seeds the step limits as PISM does."
+        }
+      },
+      "equations": [
+        {"lhs": {"op": "D", "args": ["u_adv"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["v_adv"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["q_x"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["q_y"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["F_b"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["u3"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["v3"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["w3"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["sigma"], "wrt": "t"}, "rhs": 0.0}
+      ]
+    }
+  }
+}

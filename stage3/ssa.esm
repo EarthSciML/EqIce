@@ -1,0 +1,1993 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "ssa",
+    "description": "PISM's SSAFD shallow-shelf stress balance (stage 3 of the eqice project) stated as the algebraic equations it solves: 0 ~ g_u, 0 ~ g_v, where g = tau_d - A(nuH, beta) u is PISM's momentum balance A u = tau_d (SSAFDBase::fd_operator, assemble_rhs; stress_balance.calving_front_stress_bc off) written as the divergence of the membrane stresses on the cell faces, (T_xx,e - T_xx,w)/dx + (T_xy,n - T_xy,s)/dy - beta u + tau_d,x, which is PISM's 18-point operator term for term. The effective viscosity times thickness nuH (on the east and north face of each cell) and the plastic drag coefficient beta are observeds of u and v, so a run config that freezes them gets PISM's Picard iteration A(nuH_k, beta_k) u_{k+1} = tau_d exactly; nothing here iterates. Neighbours are PISM's periodic DMDA ghosts (grid_operators.esm). The vertically averaged face hardness, the driving stress with its slope weights, the strength extension below 50 m, the lateral-margin drag and the replacement of a zero diagonal follow SSAFDBase.cc; u_pp, v_pp are the velocities after SSA::extrapolate_velocity and F_b the basal frictional heating. As in PISM, the operator, hardness and driving stress read the stress balance's own cell type (threshold 10 m), the extrapolation and frictional heating the geometry's (threshold 0.01 m). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/ssa/SSAFDBase.cc, SSAFD.cc, SSA.cc, ShallowStressBalance.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:ssa", "grid:cartesian_uniform_2d"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"},
+    "face": {"kind": "interval", "size": 2}
+  },
+  "models": {
+    "SSA": {
+      "operator_imports": [
+        {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
+        {"ref": "./pism_operators.esm"},
+        {"ref": "./ssa_operators.esm"},
+        {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}},
+        {"ref": "../stage2/ice_rheology_templates.esm"},
+        {"ref": "../stage2/basal_templates.esm"},
+        {"ref": "../stage2/sia_templates.esm"}
+      ],
+      "variables": {
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "surface": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice surface elevation (from geometry.surface).",
+          "shape": ["x", "y"]
+        },
+        "mask_geom": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type of the geometry (from geometry.mask, threshold geometry.ice_free_thickness_standard): read by the velocity extrapolation and the basal frictional heating, as PISM reads inputs.geometry->cell_type there.",
+          "shape": ["x", "y"]
+        },
+        "sea_level": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Sea level elevation (constant 0 in Test F)."
+        },
+        "rho_water": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 1028.0,
+          "description": "Sea water density (constants.sea_water.density)."
+        },
+        "H_ice_free": {
+          "type": "parameter",
+          "units": "m",
+          "default": 10.0,
+          "description": "Ice-free thickness threshold of the stress balance's own cell type (stress_balance.ice_free_thickness_standard)."
+        },
+        "topg": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Bed elevation (from bed.topg).",
+          "shape": ["x", "y"]
+        },
+        "tauc": {
+          "type": "parameter",
+          "units": "Pa",
+          "default": 0.0,
+          "description": "Basal yield stress (from yield_stress.tauc).",
+          "shape": ["x", "y"]
+        },
+        "E": {
+          "type": "parameter",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Ice enthalpy on the storage levels (from energy.E).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "dz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 66.66666666666667,
+          "description": "Storage-level spacing Lz/(Mz - 1)."
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "g": {
+          "type": "parameter",
+          "units": "m/s^2",
+          "default": 9.81,
+          "description": "Standard gravity (constants.standard_gravity)."
+        },
+        "n": {
+          "type": "parameter",
+          "units": "1",
+          "default": 3.0,
+          "description": "Glen exponent (stress_balance.ssa.Glen_exponent)."
+        },
+        "gamma_0": {
+          "type": "parameter",
+          "units": "1/s^2",
+          "default": 1.004177802851038e-27,
+          "description": "Schoof regularization of the strain-rate invariant, (Schoof_regularizing_velocity / Schoof_regularizing_length)^2 = (1 m/yr / 1000 km)^2 with the Julian year."
+        },
+        "epsilon": {
+          "type": "parameter",
+          "units": "Pa*s*m",
+          "default": 10000000000000.0,
+          "description": "Regularization added to nu*H (stress_balance.ssa.epsilon). A recover ladder may scale it."
+        },
+        "nu_constant": {
+          "type": "parameter",
+          "units": "Pa*s",
+          "default": 948680701906572.0,
+          "description": "Strength-extension viscosity (stress_balance.ssa.strength_extension.constant_nu)."
+        },
+        "H_strength_min": {
+          "type": "parameter",
+          "units": "m",
+          "default": 50.0,
+          "description": "Face thickness below which nuH is the notional strength (stress_balance.ssa.strength_extension.min_thickness)."
+        },
+        "A_cold": {
+          "type": "parameter",
+          "units": "1/(Pa^3*s)",
+          "default": 3.61e-13,
+          "description": "Paterson-Budd cold softness prefactor (flow law arr)."
+        },
+        "Q_cold": {
+          "type": "parameter",
+          "units": "J/mol",
+          "default": 60000.0,
+          "description": "Paterson-Budd cold activation energy."
+        },
+        "R_ideal_gas": {
+          "type": "parameter",
+          "units": "J/(mol*K)",
+          "default": 8.31441,
+          "description": "Ideal gas constant."
+        },
+        "c_ice": {
+          "type": "parameter",
+          "units": "J/(kg*K)",
+          "default": 2009.0,
+          "description": "Specific heat capacity of ice."
+        },
+        "T_0": {
+          "type": "parameter",
+          "units": "K",
+          "default": 223.15,
+          "description": "Enthalpy reference temperature."
+        },
+        "T_melting": {
+          "type": "parameter",
+          "units": "K",
+          "default": 273.15,
+          "description": "Melting point of ice at atmospheric pressure."
+        },
+        "beta_Clausius_Clapeyron": {
+          "type": "parameter",
+          "units": "K/Pa",
+          "default": 7.9e-08,
+          "description": "Clausius-Clapeyron constant."
+        },
+        "eps_drag": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 3.1688764615412797e-10,
+          "description": "Plastic-law regularization speed (basal_resistance.plastic.regularization, 0.01 m/yr, Julian year)."
+        },
+        "beta_ifb": {
+          "type": "parameter",
+          "units": "Pa*s/m",
+          "default": 1800000000.0,
+          "description": "Drag on ice-free bedrock, also the replacement of a zero diagonal (basal_resistance.beta_ice_free_bedrock)."
+        },
+        "beta_lateral_margin": {
+          "type": "parameter",
+          "units": "Pa*s/m",
+          "default": 1e+19,
+          "description": "Drag added at a lateral margin against higher ice-free land (basal_resistance.beta_lateral_margin)."
+        },
+        "u": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "SSA velocity, x component: an algebraic unknown, constrained by 0 ~ g_u.",
+          "shape": ["x", "y"]
+        },
+        "v": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "SSA velocity, y component: an algebraic unknown, constrained by 0 ~ g_v.",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "unknown",
+          "units": "1",
+          "description": "The stress balance's own cell type (SSAFDBase::initialize_iterations): GeometryCalculator with the threshold H_ice_free, 0 ice-free bedrock, 2 grounded ice, 3 floating ice, 4 ice-free ocean. The operator, the hardness and the driving stress read it.",
+          "shape": ["x", "y"]
+        },
+        "z": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Height of the storage levels above the base, (k - 1) dz.",
+          "shape": ["zlev"]
+        },
+        "H_e": {"type": "unknown", "units": "m", "description": "H of the east neighbour.", "shape": ["x", "y"]},
+        "H_n": {"type": "unknown", "units": "m", "description": "H of the north neighbour.", "shape": ["x", "y"]},
+        "mask_e": {"type": "unknown", "units": "1", "description": "mask of the east neighbour.", "shape": ["x", "y"]},
+        "mask_w": {"type": "unknown", "units": "1", "description": "mask of the west neighbour.", "shape": ["x", "y"]},
+        "mask_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_e": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_w": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "surface_e": {
+          "type": "unknown",
+          "units": "m",
+          "description": "surface of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "surface_w": {
+          "type": "unknown",
+          "units": "m",
+          "description": "surface of the west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "surface_n": {
+          "type": "unknown",
+          "units": "m",
+          "description": "surface of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "surface_s": {
+          "type": "unknown",
+          "units": "m",
+          "description": "surface of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "topg_e": {"type": "unknown", "units": "m", "description": "topg of the east neighbour.", "shape": ["x", "y"]},
+        "topg_w": {"type": "unknown", "units": "m", "description": "topg of the west neighbour.", "shape": ["x", "y"]},
+        "topg_n": {
+          "type": "unknown",
+          "units": "m",
+          "description": "topg of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "topg_s": {
+          "type": "unknown",
+          "units": "m",
+          "description": "topg of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "E_e": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the east neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "E_n": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the north neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "u_e": {"type": "unknown", "units": "m/s", "description": "u of the east neighbour.", "shape": ["x", "y"]},
+        "u_w": {"type": "unknown", "units": "m/s", "description": "u of the west neighbour.", "shape": ["x", "y"]},
+        "u_n": {"type": "unknown", "units": "m/s", "description": "u of the north neighbour.", "shape": ["x", "y"]},
+        "u_s": {"type": "unknown", "units": "m/s", "description": "u of the south neighbour.", "shape": ["x", "y"]},
+        "u_ne": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u of the north-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "u_nw": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u of the north-west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "u_se": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u of the south-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "v_e": {"type": "unknown", "units": "m/s", "description": "v of the east neighbour.", "shape": ["x", "y"]},
+        "v_w": {"type": "unknown", "units": "m/s", "description": "v of the west neighbour.", "shape": ["x", "y"]},
+        "v_n": {"type": "unknown", "units": "m/s", "description": "v of the north neighbour.", "shape": ["x", "y"]},
+        "v_s": {"type": "unknown", "units": "m/s", "description": "v of the south neighbour.", "shape": ["x", "y"]},
+        "v_ne": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v of the north-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "v_nw": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v of the north-west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "v_se": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v of the south-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "Hf_x": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Thickness at the east face for the hardness average: the mean of the two cells when both are icy, else the icy cell's thickness.",
+          "shape": ["x", "y"]
+        },
+        "ks_x": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Index (0-based) of the last storage level below the east-face thickness: the number of levels with z < Hf_x, less one.",
+          "shape": ["x", "y"]
+        },
+        "hardness_x": {
+          "type": "unknown",
+          "units": "Pa*s^(1/3)",
+          "description": "Flow-law hardness averaged over the east-face column: the trapezoid integral of B(E_face, p) over the levels below Hf_x plus the partial top interval, divided by Hf_x; the sentinel -1e6 where Hf_x = 0.",
+          "shape": ["x", "y"]
+        },
+        "Hf_y": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Thickness at the north face for the hardness average: the mean of the two cells when both are icy, else the icy cell's thickness.",
+          "shape": ["x", "y"]
+        },
+        "ks_y": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Index (0-based) of the last storage level below the north-face thickness: the number of levels with z < Hf_y, less one.",
+          "shape": ["x", "y"]
+        },
+        "hardness_y": {
+          "type": "unknown",
+          "units": "Pa*s^(1/3)",
+          "description": "Flow-law hardness averaged over the north-face column: the trapezoid integral of B(E_face, p) over the levels below Hf_y plus the partial top interval, divided by Hf_y; the sentinel -1e6 where Hf_y = 0.",
+          "shape": ["x", "y"]
+        },
+        "ux_e": {"type": "unknown", "units": "1/s", "description": "du/dx at the east face.", "shape": ["x", "y"]},
+        "vx_e": {"type": "unknown", "units": "1/s", "description": "dv/dx at the east face.", "shape": ["x", "y"]},
+        "uy_e": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "du/dy at the east face (four-point mean).",
+          "shape": ["x", "y"]
+        },
+        "vy_e": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "dv/dy at the east face (four-point mean).",
+          "shape": ["x", "y"]
+        },
+        "ux_n": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "du/dx at the north face (four-point mean).",
+          "shape": ["x", "y"]
+        },
+        "vx_n": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "dv/dx at the north face (four-point mean).",
+          "shape": ["x", "y"]
+        },
+        "uy_n": {"type": "unknown", "units": "1/s", "description": "du/dy at the north face.", "shape": ["x", "y"]},
+        "vy_n": {"type": "unknown", "units": "1/s", "description": "dv/dy at the north face.", "shape": ["x", "y"]},
+        "nuH": {
+          "type": "unknown",
+          "units": "Pa*s*m",
+          "description": "Effective viscosity times thickness on the cell's east face (face 1) and north face (face 2), nu(B, strain rates) * H_face + epsilon, or the notional strength nu_constant * H_strength_min where the face thickness 0.5 (H + H_neighbour) is below H_strength_min (SSAFDBase::compute_nuH_everywhere). The run config freezes it for Picard and tests convergence on its relative change.",
+          "shape": ["x", "y", "face"]
+        },
+        "c_e": {"type": "unknown", "units": "Pa*s*m", "description": "nuH on the east face.", "shape": ["x", "y"]},
+        "c_n": {"type": "unknown", "units": "Pa*s*m", "description": "nuH on the north face.", "shape": ["x", "y"]},
+        "c_w": {
+          "type": "unknown",
+          "units": "Pa*s*m",
+          "description": "nuH on the west face (the east face of the west neighbour).",
+          "shape": ["x", "y"]
+        },
+        "c_s": {
+          "type": "unknown",
+          "units": "Pa*s*m",
+          "description": "nuH on the south face (the north face of the south neighbour).",
+          "shape": ["x", "y"]
+        },
+        "T_xx": {
+          "type": "unknown",
+          "units": "Pa*m",
+          "description": "Membrane stress 2 nuH (2 u_x + v_y) on the east face.",
+          "shape": ["x", "y"]
+        },
+        "T_yx": {
+          "type": "unknown",
+          "units": "Pa*m",
+          "description": "Membrane stress nuH (u_y + v_x) on the east face.",
+          "shape": ["x", "y"]
+        },
+        "T_xy": {
+          "type": "unknown",
+          "units": "Pa*m",
+          "description": "Membrane stress nuH (u_y + v_x) on the north face.",
+          "shape": ["x", "y"]
+        },
+        "T_yy": {
+          "type": "unknown",
+          "units": "Pa*m",
+          "description": "Membrane stress 2 nuH (2 v_y + u_x) on the north face.",
+          "shape": ["x", "y"]
+        },
+        "T_xx_w": {"type": "unknown", "units": "Pa*m", "description": "T_xx on the west face.", "shape": ["x", "y"]},
+        "T_yx_w": {"type": "unknown", "units": "Pa*m", "description": "T_yx on the west face.", "shape": ["x", "y"]},
+        "T_xy_s": {"type": "unknown", "units": "Pa*m", "description": "T_xy on the south face.", "shape": ["x", "y"]},
+        "T_yy_s": {"type": "unknown", "units": "Pa*m", "description": "T_yy on the south face.", "shape": ["x", "y"]},
+        "beta": {
+          "type": "unknown",
+          "units": "Pa*s/m",
+          "description": "Basal drag coefficient of SSAFDBase::fd_operator at the current velocity: beta_ifb on ice-free bedrock, the plastic law tauc/sqrt(eps_drag^2 + u^2 + v^2) on grounded ice, 0 on floating ice and ice-free ocean (geometry.grounded_cell_fraction off). PISM lags it with nuH in its Picard iteration, so the run config freezes it too.",
+          "shape": ["x", "y"]
+        },
+        "beta_lat_u": {
+          "type": "unknown",
+          "units": "Pa*s/m",
+          "description": "Lateral-margin drag on u: beta_lateral_margin where the north or south neighbour is ice-free land higher than the ice surface.",
+          "shape": ["x", "y"]
+        },
+        "beta_lat_v": {
+          "type": "unknown",
+          "units": "Pa*s/m",
+          "description": "Lateral-margin drag on v: beta_lateral_margin where the east or west neighbour is ice-free land higher than the ice surface.",
+          "shape": ["x", "y"]
+        },
+        "taud_x": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Driving stress, x component: -rho_ice g H h_x, with the weighted, uphill-biased surface slope of SSAFDBase::compute_driving_stress.",
+          "shape": ["x", "y"]
+        },
+        "taud_y": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Driving stress, y component.",
+          "shape": ["x", "y"]
+        },
+        "diag_u": {
+          "type": "unknown",
+          "units": "Pa*s/m",
+          "description": "Diagonal coefficient of u in the x equation of PISM's operator A: (c_n + c_s)/dy^2 + 4 (c_e + c_w)/dx^2 + beta + beta_lat_u.",
+          "shape": ["x", "y"]
+        },
+        "diag_v": {
+          "type": "unknown",
+          "units": "Pa*s/m",
+          "description": "Diagonal coefficient of v in the y equation: 4 (c_n + c_s)/dy^2 + (c_e + c_w)/dx^2 + beta + beta_lat_v.",
+          "shape": ["x", "y"]
+        },
+        "g_u": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "x-momentum residual: the divergence of the membrane stresses, (T_xx - T_xx_w)/dx + (T_xy - T_xy_s)/dy, less the basal and lateral drag on u, plus the driving stress; a diagonal that vanishes is replaced by beta_ifb as PISM does. Its u-diagonal is -diag_u < 0 (D95's sign).",
+          "shape": ["x", "y"]
+        },
+        "g_v": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "y-momentum residual: (T_yx - T_yx_w)/dx + (T_yy - T_yy_s)/dy - (beta + beta_lat_v) v + taud_y, with the zero-diagonal replacement.",
+          "shape": ["x", "y"]
+        },
+        "u_pp": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "SSA velocity after SSA::extrapolate_velocity: icy cells keep u, ice-free cells next to ice take the mean of their icy neighbours.",
+          "shape": ["x", "y"]
+        },
+        "v_pp": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "y component of the extrapolated SSA velocity.",
+          "shape": ["x", "y"]
+        },
+        "speed": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Magnitude of the extrapolated SSA velocity.",
+          "shape": ["x", "y"]
+        },
+        "F_b": {
+          "type": "unknown",
+          "units": "W/m^2",
+          "description": "Basal frictional heating C (u_pp^2 + v_pp^2) with the plastic drag C = tauc/sqrt(eps_drag^2 + |u_pp|^2), 0 on ice-free ocean (ShallowStressBalance::compute_basal_frictional_heating).",
+          "shape": ["x", "y"]
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (time_stepping.maximum_time_step, 365 days); seeds the step limit as PISM does."
+        },
+        "cfl_2d": {
+          "type": "unknown",
+          "units": "s",
+          "description": "2-D CFL step limit of the advective flux from this step's SSA velocity (max_timestep_cfl_2d): the least 1/(|u|/dx + |v|/dy) over icy cells of the geometry's cell type, at most max_dt. The run config evaluates it after the solve, as PISM does."
+        }
+      },
+      "equations": [
+        {
+          "lhs": "mask",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_cell_mask",
+              "args": [
+                "sea_level",
+                {"op": "index", "args": ["topg", "i", "j"]},
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "/", "args": ["rho_ice", "rho_water"]},
+                "H_ice_free"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "z",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "zlev"}},
+            "expr": {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz"]}
+          }
+        },
+        {"lhs": "H_e", "rhs": {"op": "east", "args": ["H"]}},
+        {"lhs": "H_n", "rhs": {"op": "north", "args": ["H"]}},
+        {"lhs": "mask_e", "rhs": {"op": "east", "args": ["mask"]}},
+        {"lhs": "mask_w", "rhs": {"op": "west", "args": ["mask"]}},
+        {"lhs": "mask_n", "rhs": {"op": "north", "args": ["mask"]}},
+        {"lhs": "mask_s", "rhs": {"op": "south", "args": ["mask"]}},
+        {"lhs": "mask_geom_e", "rhs": {"op": "east", "args": ["mask_geom"]}},
+        {"lhs": "mask_geom_w", "rhs": {"op": "west", "args": ["mask_geom"]}},
+        {"lhs": "mask_geom_n", "rhs": {"op": "north", "args": ["mask_geom"]}},
+        {"lhs": "mask_geom_s", "rhs": {"op": "south", "args": ["mask_geom"]}},
+        {"lhs": "surface_e", "rhs": {"op": "east", "args": ["surface"]}},
+        {"lhs": "surface_w", "rhs": {"op": "west", "args": ["surface"]}},
+        {"lhs": "surface_n", "rhs": {"op": "north", "args": ["surface"]}},
+        {"lhs": "surface_s", "rhs": {"op": "south", "args": ["surface"]}},
+        {"lhs": "topg_e", "rhs": {"op": "east", "args": ["topg"]}},
+        {"lhs": "topg_w", "rhs": {"op": "west", "args": ["topg"]}},
+        {"lhs": "topg_n", "rhs": {"op": "north", "args": ["topg"]}},
+        {"lhs": "topg_s", "rhs": {"op": "south", "args": ["topg"]}},
+        {"lhs": "E_e", "rhs": {"op": "east3", "args": ["E"]}},
+        {"lhs": "E_n", "rhs": {"op": "north3", "args": ["E"]}},
+        {"lhs": "u_e", "rhs": {"op": "east", "args": ["u"]}},
+        {"lhs": "u_w", "rhs": {"op": "west", "args": ["u"]}},
+        {"lhs": "u_n", "rhs": {"op": "north", "args": ["u"]}},
+        {"lhs": "u_s", "rhs": {"op": "south", "args": ["u"]}},
+        {"lhs": "u_ne", "rhs": {"op": "east", "args": ["u_n"]}},
+        {"lhs": "u_nw", "rhs": {"op": "west", "args": ["u_n"]}},
+        {"lhs": "u_se", "rhs": {"op": "east", "args": ["u_s"]}},
+        {"lhs": "v_e", "rhs": {"op": "east", "args": ["v"]}},
+        {"lhs": "v_w", "rhs": {"op": "west", "args": ["v"]}},
+        {"lhs": "v_n", "rhs": {"op": "north", "args": ["v"]}},
+        {"lhs": "v_s", "rhs": {"op": "south", "args": ["v"]}},
+        {"lhs": "v_ne", "rhs": {"op": "east", "args": ["v_n"]}},
+        {"lhs": "v_nw", "rhs": {"op": "west", "args": ["v_n"]}},
+        {"lhs": "v_se", "rhs": {"op": "east", "args": ["v_s"]}},
+        {
+          "lhs": "Hf_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_face_thickness",
+              "args": [
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "index", "args": ["H_e", "i", "j"]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "ks_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {
+                  "op": "faq",
+                  "args": [],
+                  "output_idx": [],
+                  "ranges": {"k": {"from": "zlev"}},
+                  "expr": {
+                    "op": "ifelse",
+                    "args": [
+                      {
+                        "op": "<",
+                        "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["Hf_x", "i", "j"]}]
+                      },
+                      1.0,
+                      0.0
+                    ]
+                  }
+                },
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "hardness_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["Hf_x", "i", "j"]}, 0.0]},
+                -1000000.0,
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [1, {"op": "-", "args": ["NZ", 1]}]},
+                      "expr": {
+                        "op": "+",
+                        "args": [
+                          {
+                            "op": "trapezoid_step",
+                            "args": [
+                              {"op": "index", "args": ["z", "k"]},
+                              {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                              {
+                                "op": "ssa_hardness_arrhenius",
+                                "args": [
+                                  {
+                                    "op": "ssa_face_enthalpy",
+                                    "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_e", "i", "j", "k"]}]
+                                  },
+                                  {
+                                    "op": "*",
+                                    "args": [
+                                      "rho_ice",
+                                      "g",
+                                      {
+                                        "op": "max",
+                                        "args": [
+                                          {
+                                            "op": "-",
+                                            "args": [{"op": "index", "args": ["Hf_x", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]
+                                          },
+                                          0.0
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "op": "ssa_hardness_arrhenius",
+                                "args": [
+                                  {
+                                    "op": "ssa_face_enthalpy",
+                                    "args": [
+                                      {"op": "index", "args": ["E", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                      {"op": "index", "args": ["E_e", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                    ]
+                                  },
+                                  {
+                                    "op": "*",
+                                    "args": [
+                                      "rho_ice",
+                                      "g",
+                                      {
+                                        "op": "max",
+                                        "args": [
+                                          {
+                                            "op": "-",
+                                            "args": [
+                                              {"op": "index", "args": ["Hf_x", "i", "j"]},
+                                              {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}
+                                            ]
+                                          },
+                                          0.0
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "op": "ifelse",
+                            "args": [
+                              {"op": "==", "args": ["k", {"op": "index", "args": ["ks_x", "i", "j"]}]},
+                              {
+                                "op": "*",
+                                "args": [
+                                  {
+                                    "op": "-",
+                                    "args": [
+                                      {"op": "index", "args": ["Hf_x", "i", "j"]},
+                                      {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}
+                                    ]
+                                  },
+                                  {
+                                    "op": "ssa_hardness_arrhenius",
+                                    "args": [
+                                      {
+                                        "op": "ssa_face_enthalpy",
+                                        "args": [
+                                          {"op": "index", "args": ["E", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                          {"op": "index", "args": ["E_e", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                        ]
+                                      },
+                                      {
+                                        "op": "*",
+                                        "args": [
+                                          "rho_ice",
+                                          "g",
+                                          {
+                                            "op": "max",
+                                            "args": [
+                                              {
+                                                "op": "-",
+                                                "args": [
+                                                  {"op": "index", "args": ["Hf_x", "i", "j"]},
+                                                  {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}
+                                                ]
+                                              },
+                                              0.0
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              0.0
+                            ]
+                          }
+                        ]
+                      },
+                      "filter": {"op": "<=", "args": ["k", {"op": "index", "args": ["ks_x", "i", "j"]}]}
+                    },
+                    {"op": "index", "args": ["Hf_x", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Hf_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_face_thickness",
+              "args": [
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "index", "args": ["H_n", "i", "j"]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "ks_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {
+                  "op": "faq",
+                  "args": [],
+                  "output_idx": [],
+                  "ranges": {"k": {"from": "zlev"}},
+                  "expr": {
+                    "op": "ifelse",
+                    "args": [
+                      {
+                        "op": "<",
+                        "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["Hf_y", "i", "j"]}]
+                      },
+                      1.0,
+                      0.0
+                    ]
+                  }
+                },
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "hardness_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["Hf_y", "i", "j"]}, 0.0]},
+                -1000000.0,
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [1, {"op": "-", "args": ["NZ", 1]}]},
+                      "expr": {
+                        "op": "+",
+                        "args": [
+                          {
+                            "op": "trapezoid_step",
+                            "args": [
+                              {"op": "index", "args": ["z", "k"]},
+                              {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                              {
+                                "op": "ssa_hardness_arrhenius",
+                                "args": [
+                                  {
+                                    "op": "ssa_face_enthalpy",
+                                    "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_n", "i", "j", "k"]}]
+                                  },
+                                  {
+                                    "op": "*",
+                                    "args": [
+                                      "rho_ice",
+                                      "g",
+                                      {
+                                        "op": "max",
+                                        "args": [
+                                          {
+                                            "op": "-",
+                                            "args": [{"op": "index", "args": ["Hf_y", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]
+                                          },
+                                          0.0
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "op": "ssa_hardness_arrhenius",
+                                "args": [
+                                  {
+                                    "op": "ssa_face_enthalpy",
+                                    "args": [
+                                      {"op": "index", "args": ["E", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                      {"op": "index", "args": ["E_n", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                    ]
+                                  },
+                                  {
+                                    "op": "*",
+                                    "args": [
+                                      "rho_ice",
+                                      "g",
+                                      {
+                                        "op": "max",
+                                        "args": [
+                                          {
+                                            "op": "-",
+                                            "args": [
+                                              {"op": "index", "args": ["Hf_y", "i", "j"]},
+                                              {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}
+                                            ]
+                                          },
+                                          0.0
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "op": "ifelse",
+                            "args": [
+                              {"op": "==", "args": ["k", {"op": "index", "args": ["ks_y", "i", "j"]}]},
+                              {
+                                "op": "*",
+                                "args": [
+                                  {
+                                    "op": "-",
+                                    "args": [
+                                      {"op": "index", "args": ["Hf_y", "i", "j"]},
+                                      {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}
+                                    ]
+                                  },
+                                  {
+                                    "op": "ssa_hardness_arrhenius",
+                                    "args": [
+                                      {
+                                        "op": "ssa_face_enthalpy",
+                                        "args": [
+                                          {"op": "index", "args": ["E", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                          {"op": "index", "args": ["E_n", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                        ]
+                                      },
+                                      {
+                                        "op": "*",
+                                        "args": [
+                                          "rho_ice",
+                                          "g",
+                                          {
+                                            "op": "max",
+                                            "args": [
+                                              {
+                                                "op": "-",
+                                                "args": [
+                                                  {"op": "index", "args": ["Hf_y", "i", "j"]},
+                                                  {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}
+                                                ]
+                                              },
+                                              0.0
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              0.0
+                            ]
+                          }
+                        ]
+                      },
+                      "filter": {"op": "<=", "args": ["k", {"op": "index", "args": ["ks_y", "i", "j"]}]}
+                    },
+                    {"op": "index", "args": ["Hf_y", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "ux_e",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [{"op": "index", "args": ["u_e", "i", "j"]}, {"op": "index", "args": ["u", "i", "j"]}]
+                },
+                "dx"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "vx_e",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [{"op": "index", "args": ["v_e", "i", "j"]}, {"op": "index", "args": ["v", "i", "j"]}]
+                },
+                "dx"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "uy_e",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["u_n", "i", "j"]}, {"op": "index", "args": ["u_ne", "i", "j"]}]
+                    },
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["u_s", "i", "j"]}, {"op": "index", "args": ["u_se", "i", "j"]}]
+                    }
+                  ]
+                },
+                {"op": "*", "args": [4.0, "dy"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "vy_e",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["v_n", "i", "j"]}, {"op": "index", "args": ["v_ne", "i", "j"]}]
+                    },
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["v_s", "i", "j"]}, {"op": "index", "args": ["v_se", "i", "j"]}]
+                    }
+                  ]
+                },
+                {"op": "*", "args": [4.0, "dy"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "ux_n",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["u_e", "i", "j"]}, {"op": "index", "args": ["u_ne", "i", "j"]}]
+                    },
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["u_w", "i", "j"]}, {"op": "index", "args": ["u_nw", "i", "j"]}]
+                    }
+                  ]
+                },
+                {"op": "*", "args": [4.0, "dx"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "vx_n",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["v_e", "i", "j"]}, {"op": "index", "args": ["v_ne", "i", "j"]}]
+                    },
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["v_w", "i", "j"]}, {"op": "index", "args": ["v_nw", "i", "j"]}]
+                    }
+                  ]
+                },
+                {"op": "*", "args": [4.0, "dx"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "uy_n",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [{"op": "index", "args": ["u_n", "i", "j"]}, {"op": "index", "args": ["u", "i", "j"]}]
+                },
+                "dy"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "vy_n",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [{"op": "index", "args": ["v_n", "i", "j"]}, {"op": "index", "args": ["v", "i", "j"]}]
+                },
+                "dy"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "nuH",
+          "rhs": {
+            "op": "makearray",
+            "args": [],
+            "regions": [[[1, "NX"], [1, "NY"], [1, 1]], [[1, "NX"], [1, "NY"], [2, 2]]],
+            "values": [
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", 1],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"]},
+                "expr": {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": "<",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [
+                            0.5,
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["H_e", "i", "j"]}]
+                            }
+                          ]
+                        },
+                        "H_strength_min"
+                      ]
+                    },
+                    {"op": "*", "args": ["nu_constant", "H_strength_min"]},
+                    {
+                      "op": "ssa_nuH",
+                      "args": [
+                        {
+                          "op": "effective_viscosity",
+                          "args": [
+                            {"op": "index", "args": ["hardness_x", "i", "j"]},
+                            {
+                              "op": "second_invariant",
+                              "args": [
+                                {"op": "index", "args": ["ux_e", "i", "j"]},
+                                {"op": "index", "args": ["uy_e", "i", "j"]},
+                                {"op": "index", "args": ["vx_e", "i", "j"]},
+                                {"op": "index", "args": ["vy_e", "i", "j"]}
+                              ]
+                            },
+                            "gamma_0",
+                            "n"
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            0.5,
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["H_e", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": ["i", "j", 1],
+                "ranges": {"i": [1, "NX"], "j": [1, "NY"]},
+                "expr": {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": "<",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [
+                            0.5,
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["H_n", "i", "j"]}]
+                            }
+                          ]
+                        },
+                        "H_strength_min"
+                      ]
+                    },
+                    {"op": "*", "args": ["nu_constant", "H_strength_min"]},
+                    {
+                      "op": "ssa_nuH",
+                      "args": [
+                        {
+                          "op": "effective_viscosity",
+                          "args": [
+                            {"op": "index", "args": ["hardness_y", "i", "j"]},
+                            {
+                              "op": "second_invariant",
+                              "args": [
+                                {"op": "index", "args": ["ux_n", "i", "j"]},
+                                {"op": "index", "args": ["uy_n", "i", "j"]},
+                                {"op": "index", "args": ["vx_n", "i", "j"]},
+                                {"op": "index", "args": ["vy_n", "i", "j"]}
+                              ]
+                            },
+                            "gamma_0",
+                            "n"
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            0.5,
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["H_n", "i", "j"]}]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "lhs": "c_e",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "index", "args": ["nuH", "i", "j", 1]}
+          }
+        },
+        {
+          "lhs": "c_n",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "index", "args": ["nuH", "i", "j", 2]}
+          }
+        },
+        {"lhs": "c_w", "rhs": {"op": "west", "args": ["c_e"]}},
+        {"lhs": "c_s", "rhs": {"op": "south", "args": ["c_n"]}},
+        {
+          "lhs": "T_xx",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                2.0,
+                {"op": "index", "args": ["c_e", "i", "j"]},
+                {
+                  "op": "+",
+                  "args": [
+                    {"op": "*", "args": [2.0, {"op": "index", "args": ["ux_e", "i", "j"]}]},
+                    {"op": "index", "args": ["vy_e", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "T_yx",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {"op": "index", "args": ["c_e", "i", "j"]},
+                {
+                  "op": "+",
+                  "args": [{"op": "index", "args": ["uy_e", "i", "j"]}, {"op": "index", "args": ["vx_e", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "T_xy",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {"op": "index", "args": ["c_n", "i", "j"]},
+                {
+                  "op": "+",
+                  "args": [{"op": "index", "args": ["uy_n", "i", "j"]}, {"op": "index", "args": ["vx_n", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "T_yy",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                2.0,
+                {"op": "index", "args": ["c_n", "i", "j"]},
+                {
+                  "op": "+",
+                  "args": [
+                    {"op": "*", "args": [2.0, {"op": "index", "args": ["vy_n", "i", "j"]}]},
+                    {"op": "index", "args": ["ux_n", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {"lhs": "T_xx_w", "rhs": {"op": "west", "args": ["T_xx"]}},
+        {"lhs": "T_yx_w", "rhs": {"op": "west", "args": ["T_yx"]}},
+        {"lhs": "T_xy_s", "rhs": {"op": "south", "args": ["T_xy"]}},
+        {"lhs": "T_yy_s", "rhs": {"op": "south", "args": ["T_yy"]}},
+        {
+          "lhs": "beta",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_basal_drag_coefficient",
+              "args": [
+                {"op": "index", "args": ["mask", "i", "j"]},
+                {"op": "index", "args": ["tauc", "i", "j"]},
+                {"op": "index", "args": ["u", "i", "j"]},
+                {"op": "index", "args": ["v", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "beta_lat_u",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]},
+                        {
+                          "op": ">",
+                          "args": [{"op": "index", "args": ["topg_n", "i", "j"]}, {"op": "index", "args": ["surface", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_s", "i", "j"]}]},
+                        {
+                          "op": ">",
+                          "args": [{"op": "index", "args": ["topg_s", "i", "j"]}, {"op": "index", "args": ["surface", "i", "j"]}]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "beta_lateral_margin",
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "beta_lat_v",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]},
+                        {
+                          "op": ">",
+                          "args": [{"op": "index", "args": ["topg_e", "i", "j"]}, {"op": "index", "args": ["surface", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "pism_ice_free", "args": [{"op": "index", "args": ["mask_w", "i", "j"]}]},
+                        {
+                          "op": ">",
+                          "args": [{"op": "index", "args": ["topg_w", "i", "j"]}, {"op": "index", "args": ["surface", "i", "j"]}]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "beta_lateral_margin",
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "taud_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_driving_stress",
+              "args": [
+                {"op": "*", "args": ["rho_ice", "g", {"op": "index", "args": ["H", "i", "j"]}]},
+                {
+                  "op": "ssa_surface_slope",
+                  "args": [
+                    {"op": "index", "args": ["mask_w", "i", "j"]},
+                    {"op": "index", "args": ["mask", "i", "j"]},
+                    {"op": "index", "args": ["mask_e", "i", "j"]},
+                    {"op": "index", "args": ["surface_w", "i", "j"]},
+                    {"op": "index", "args": ["surface", "i", "j"]},
+                    {"op": "index", "args": ["surface_e", "i", "j"]},
+                    "dx"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "taud_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_driving_stress",
+              "args": [
+                {"op": "*", "args": ["rho_ice", "g", {"op": "index", "args": ["H", "i", "j"]}]},
+                {
+                  "op": "ssa_surface_slope",
+                  "args": [
+                    {"op": "index", "args": ["mask_s", "i", "j"]},
+                    {"op": "index", "args": ["mask", "i", "j"]},
+                    {"op": "index", "args": ["mask_n", "i", "j"]},
+                    {"op": "index", "args": ["surface_s", "i", "j"]},
+                    {"op": "index", "args": ["surface", "i", "j"]},
+                    {"op": "index", "args": ["surface_n", "i", "j"]},
+                    "dy"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "diag_u",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["c_n", "i", "j"]}, {"op": "index", "args": ["c_s", "i", "j"]}]
+                    },
+                    {"op": "*", "args": ["dy", "dy"]}
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        4.0,
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["c_e", "i", "j"]}, {"op": "index", "args": ["c_w", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {"op": "*", "args": ["dx", "dx"]}
+                  ]
+                },
+                {"op": "index", "args": ["beta", "i", "j"]},
+                {"op": "index", "args": ["beta_lat_u", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "diag_v",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        4.0,
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["c_n", "i", "j"]}, {"op": "index", "args": ["c_s", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {"op": "*", "args": ["dy", "dy"]}
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["c_e", "i", "j"]}, {"op": "index", "args": ["c_w", "i", "j"]}]
+                    },
+                    {"op": "*", "args": ["dx", "dx"]}
+                  ]
+                },
+                {"op": "index", "args": ["beta", "i", "j"]},
+                {"op": "index", "args": ["beta_lat_v", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "g_u",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["T_xx", "i", "j"]}, {"op": "index", "args": ["T_xx_w", "i", "j"]}]
+                    },
+                    "dx"
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["T_xy", "i", "j"]}, {"op": "index", "args": ["T_xy_s", "i", "j"]}]
+                    },
+                    "dy"
+                  ]
+                },
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [
+                            {"op": "index", "args": ["beta", "i", "j"]},
+                            {"op": "index", "args": ["beta_lat_u", "i", "j"]},
+                            {
+                              "op": "ifelse",
+                              "args": [
+                                {"op": "<", "args": [{"op": "abs", "args": [{"op": "index", "args": ["diag_u", "i", "j"]}]}, 1e-16]},
+                                {"op": "-", "args": ["beta_ifb", {"op": "index", "args": ["diag_u", "i", "j"]}]},
+                                0.0
+                              ]
+                            }
+                          ]
+                        },
+                        {"op": "index", "args": ["u", "i", "j"]}
+                      ]
+                    }
+                  ]
+                },
+                {"op": "index", "args": ["taud_x", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "g_v",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["T_yx", "i", "j"]}, {"op": "index", "args": ["T_yx_w", "i", "j"]}]
+                    },
+                    "dx"
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["T_yy", "i", "j"]}, {"op": "index", "args": ["T_yy_s", "i", "j"]}]
+                    },
+                    "dy"
+                  ]
+                },
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {
+                          "op": "+",
+                          "args": [
+                            {"op": "index", "args": ["beta", "i", "j"]},
+                            {"op": "index", "args": ["beta_lat_v", "i", "j"]},
+                            {
+                              "op": "ifelse",
+                              "args": [
+                                {"op": "<", "args": [{"op": "abs", "args": [{"op": "index", "args": ["diag_v", "i", "j"]}]}, 1e-16]},
+                                {"op": "-", "args": ["beta_ifb", {"op": "index", "args": ["diag_v", "i", "j"]}]},
+                                0.0
+                              ]
+                            }
+                          ]
+                        },
+                        {"op": "index", "args": ["v", "i", "j"]}
+                      ]
+                    }
+                  ]
+                },
+                {"op": "index", "args": ["taud_y", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {"_comment": "The SSA y-momentum balance, an implicit equation for v.", "lhs": 0.0, "rhs": "g_v"},
+        {"_comment": "The SSA x-momentum balance, an implicit equation for u.", "lhs": 0.0, "rhs": "g_u"},
+        {
+          "lhs": "u_pp",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "==",
+                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom", "i", "j"]}]}, 1.0]
+                },
+                {"op": "index", "args": ["u", "i", "j"]},
+                {
+                  "op": "ssa_extrapolate",
+                  "args": [
+                    {"op": "index", "args": ["u", "i", "j"]},
+                    {"op": "index", "args": ["u_n", "i", "j"]},
+                    {"op": "index", "args": ["u_e", "i", "j"]},
+                    {"op": "index", "args": ["u_s", "i", "j"]},
+                    {"op": "index", "args": ["u_w", "i", "j"]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_n", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_e", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_s", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_w", "i", "j"]}]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "v_pp",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "==",
+                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom", "i", "j"]}]}, 1.0]
+                },
+                {"op": "index", "args": ["v", "i", "j"]},
+                {
+                  "op": "ssa_extrapolate",
+                  "args": [
+                    {"op": "index", "args": ["v", "i", "j"]},
+                    {"op": "index", "args": ["v_n", "i", "j"]},
+                    {"op": "index", "args": ["v_e", "i", "j"]},
+                    {"op": "index", "args": ["v_s", "i", "j"]},
+                    {"op": "index", "args": ["v_w", "i", "j"]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_n", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_e", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_s", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_w", "i", "j"]}]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "speed",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_speed",
+              "args": [{"op": "index", "args": ["u_pp", "i", "j"]}, {"op": "index", "args": ["v_pp", "i", "j"]}]
+            }
+          }
+        },
+        {
+          "lhs": "F_b",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ssa_basal_frictional_heating",
+              "args": [
+                {"op": "index", "args": ["mask_geom", "i", "j"]},
+                {
+                  "op": "plastic_drag",
+                  "args": [
+                    {"op": "index", "args": ["tauc", "i", "j"]},
+                    "eps_drag",
+                    {"op": "index", "args": ["u_pp", "i", "j"]},
+                    {"op": "index", "args": ["v_pp", "i", "j"]}
+                  ]
+                },
+                {"op": "index", "args": ["u_pp", "i", "j"]},
+                {"op": "index", "args": ["v_pp", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "cfl_2d",
+          "rhs": {
+            "op": "min",
+            "args": [
+              "max_dt",
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": [],
+                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                "expr": {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom", "i", "j"]}]}, 1.0]
+                        },
+                        {
+                          "op": ">",
+                          "args": [
+                            {
+                              "op": "+",
+                              "args": [
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u_pp", "i", "j"]}]}, "dx"]},
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v_pp", "i", "j"]}]}, "dy"]}
+                              ]
+                            },
+                            2.2250738585072014e-308
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "+",
+                          "args": [
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u_pp", "i", "j"]}]}, "dx"]},
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v_pp", "i", "j"]}]}, "dy"]}
+                          ]
+                        }
+                      ]
+                    },
+                    "max_dt"
+                  ]
+                },
+                "reduce": "min"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

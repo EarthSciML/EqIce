@@ -1,0 +1,1115 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "testf_surface",
+    "description": "The surface forcing of the Test F full-model run (stage 3 of the eqice project): the driver's TestFSurface (stage1/instrument/instrument_icemodel.cc), surface temperature T_min + S_T r and surface mass balance rho_ice M(r) inside the sheet with M the compensatory accumulation of the exact Test F solution (Bueler et al. 2007; PISM's exactFG with Cp = 0, its own constants), -0.02 m/yr of ice outside. Time-independent. Reference implementation: PISM v2.3.2 (stage1/pism/src/verification/tests/exactTestsFG.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:surface", "pism:verification_test_F"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "TestFSurface": {
+      "variables": {
+        "Lx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 900000.0,
+          "description": "Half width of the domain along x (Test F: 900 km)."
+        },
+        "Ly": {
+          "type": "parameter",
+          "units": "m",
+          "default": 900000.0,
+          "description": "Half width of the domain along y."
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "T_min": {
+          "type": "parameter",
+          "units": "K",
+          "default": 223.15,
+          "description": "Surface temperature at the centre (EISMINT II experiment F)."
+        },
+        "S_T": {
+          "type": "parameter",
+          "units": "K/m",
+          "default": 1.67e-05,
+          "description": "Radial gradient of the surface temperature."
+        },
+        "L_F": {
+          "type": "parameter",
+          "units": "m",
+          "default": 750000.0,
+          "description": "Radius of the Test F ice sheet."
+        },
+        "H_0": {
+          "type": "parameter",
+          "units": "m",
+          "default": 3000.0,
+          "description": "Central thickness of the Test F steady state."
+        },
+        "n_F": {
+          "type": "parameter",
+          "units": "1",
+          "default": 3.0,
+          "description": "Glen exponent of the exact solution."
+        },
+        "A_F": {
+          "type": "parameter",
+          "units": "1/(Pa^3*s)",
+          "default": 3.615e-13,
+          "description": "Softness prefactor of the exact solution (exactTestsFG.cc, 3.615e-13, not the model's 3.61e-13)."
+        },
+        "Q_F": {
+          "type": "parameter",
+          "units": "J/mol",
+          "default": 60000.0,
+          "description": "Activation energy of the exact solution."
+        },
+        "R_F": {
+          "type": "parameter",
+          "units": "J/(mol*K)",
+          "default": 8.314,
+          "description": "Gas constant of the exact solution (8.314, not the model's 8.31441)."
+        },
+        "k_F": {
+          "type": "parameter",
+          "units": "W/(m*K)",
+          "default": 2.1,
+          "description": "Thermal conductivity of the exact solution."
+        },
+        "rho_F": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density of the exact solution."
+        },
+        "g_F": {
+          "type": "parameter",
+          "units": "m/s^2",
+          "default": 9.81,
+          "description": "Gravity of the exact solution."
+        },
+        "G_F": {
+          "type": "parameter",
+          "units": "W/m^2",
+          "default": 0.042,
+          "description": "Geothermal flux of the exact solution."
+        },
+        "ablation": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 6.337752928163698e-10,
+          "description": "Ablation outside the sheet, 0.02 m/yr with the Julian year 3.15569259747e7 s (the driver's TestFSurface calls it the 365-day year, bugs.md #8)."
+        },
+        "xc": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Cell-centre x coordinate, -Lx + (i - 1/2) dx.",
+          "shape": ["x"]
+        },
+        "yc": {"type": "unknown", "units": "m", "description": "Cell-centre y coordinate.", "shape": ["y"]},
+        "r": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Distance from the centre, at least 1 m (TestFSurface avoids the singularity at the origin).",
+          "shape": ["x", "y"]
+        },
+        "T_surface": {
+          "type": "unknown",
+          "units": "K",
+          "description": "Surface temperature T_min + S_T r.",
+          "shape": ["x", "y"]
+        },
+        "s": {"type": "unknown", "units": "1", "description": "Normalized radius r / L_F.", "shape": ["x", "y"]},
+        "lam": {
+          "type": "unknown",
+          "units": "1",
+          "description": "lambda-hat(s) of the Test D/F steady thickness (exactFG): (1 + 1/n) s - 1/n + (1 - s)^(1 + 1/n) - s^(1 + 1/n).",
+          "shape": ["x", "y"]
+        },
+        "lam_r": {"type": "unknown", "units": "1/m", "description": "d lambda-hat / dr.", "shape": ["x", "y"]},
+        "lam_rr": {"type": "unknown", "units": "1/m^2", "description": "d^2 lambda-hat / dr^2.", "shape": ["x", "y"]},
+        "H_F": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Exact Test F thickness H_0 / (1 - 1/n)^(n/(2n+2)) lambda-hat^(n/(2n+2)) (the perturbation Cp is 0).",
+          "shape": ["x", "y"]
+        },
+        "H_F_r": {
+          "type": "unknown",
+          "units": "1",
+          "description": "dH/dr of the exact thickness.",
+          "shape": ["x", "y"]
+        },
+        "H_F_rr": {
+          "type": "unknown",
+          "units": "1/m",
+          "description": "d^2H/dr^2 of the exact thickness.",
+          "shape": ["x", "y"]
+        },
+        "nu_sqrt": {"type": "unknown", "units": "1", "description": "sqrt(1 + 4 H G / (k Ts)).", "shape": ["x", "y"]},
+        "nu": {
+          "type": "unknown",
+          "units": "m",
+          "description": "nu = (k Ts / (2 G)) (1 + nu_sqrt) of the exact temperature.",
+          "shape": ["x", "y"]
+        },
+        "mu": {"type": "unknown", "units": "1/m", "description": "mu = Q / (R Ts (nu + H)).", "shape": ["x", "y"]},
+        "omega": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "omega = 2 (rho g)^n A (-H_r)^n exp(-Q/(R Ts)) mu^(-n-1).",
+          "shape": ["x", "y"]
+        },
+        "nu_r": {"type": "unknown", "units": "1", "description": "d nu / dr.", "shape": ["x", "y"]},
+        "mu_r": {"type": "unknown", "units": "1/m^2", "description": "d mu / dr.", "shape": ["x", "y"]},
+        "phi": {
+          "type": "unknown",
+          "units": "1/m",
+          "description": "phi = 1/r + n H_rr/H_r + Q S_T/(R Ts^2) - (n + 1) mu_r/mu.",
+          "shape": ["x", "y"]
+        },
+        "gam": {
+          "type": "unknown",
+          "units": "1/m",
+          "description": "gamma (for n = 3, its units are 1/m) = mu^n exp(mu H) (mu_r H + mu H_r) H^n.",
+          "shape": ["x", "y"]
+        },
+        "M_F": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Compensatory accumulation of Test F, the divergence of the exact flux: -omega (mu_r/mu - phi) I4(H)/mu + omega gamma H with I4(H) = p4(mu H) exp(mu H) - 24 (exactFG, Cp = 0).",
+          "shape": ["x", "y"]
+        },
+        "smb": {
+          "type": "unknown",
+          "units": "kg/(m^2*s)",
+          "description": "Surface mass balance of the driver's TestFSurface: rho_ice M_F inside the sheet (r <= L_F - 1 m), -rho_ice ablation outside.",
+          "shape": ["x", "y"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "xc",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i"],
+            "ranges": {"i": {"from": "x"}},
+            "expr": {
+              "op": "+",
+              "args": [{"op": "-", "args": ["Lx"]}, {"op": "*", "args": [{"op": "-", "args": ["i", 0.5]}, "dx"]}]
+            }
+          }
+        },
+        {
+          "lhs": "yc",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["j"],
+            "ranges": {"j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [{"op": "-", "args": ["Ly"]}, {"op": "*", "args": [{"op": "-", "args": ["j", 0.5]}, "dy"]}]
+            }
+          }
+        },
+        {
+          "lhs": "r",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "max",
+              "args": [
+                {
+                  "op": "sqrt",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [
+                        {"op": "^", "args": [{"op": "index", "args": ["xc", "i"]}, 2]},
+                        {"op": "^", "args": [{"op": "index", "args": ["yc", "j"]}, 2]}
+                      ]
+                    }
+                  ]
+                },
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "T_surface",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": ["T_min", {"op": "*", "args": ["S_T", {"op": "index", "args": ["r", "i", "j"]}]}]
+            }
+          }
+        },
+        {
+          "lhs": "s",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "/", "args": [{"op": "index", "args": ["r", "i", "j"]}, "L_F"]}
+          }
+        },
+        {
+          "lhs": "lam",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "+", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]},
+                        {"op": "index", "args": ["s", "i", "j"]}
+                      ]
+                    },
+                    {"op": "/", "args": [1.0, "n_F"]}
+                  ]
+                },
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "-", "args": [1.0, {"op": "index", "args": ["s", "i", "j"]}]},
+                        {"op": "+", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]}
+                      ]
+                    },
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "index", "args": ["s", "i", "j"]},
+                        {"op": "+", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "lam_r",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {"op": "/", "args": [{"op": "+", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]}, "L_F"]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "^",
+                          "args": [
+                            {"op": "-", "args": [1.0, {"op": "index", "args": ["s", "i", "j"]}]},
+                            {"op": "/", "args": [1.0, "n_F"]}
+                          ]
+                        }
+                      ]
+                    },
+                    {"op": "^", "args": [{"op": "index", "args": ["s", "i", "j"]}, {"op": "/", "args": [1.0, "n_F"]}]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "lam_rr",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {"op": "+", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]},
+                    {"op": "*", "args": ["n_F", "L_F", "L_F"]}
+                  ]
+                },
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "-", "args": [1.0, {"op": "index", "args": ["s", "i", "j"]}]},
+                        {"op": "-", "args": [{"op": "/", "args": [1.0, "n_F"]}, 1.0]}
+                      ]
+                    },
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "index", "args": ["s", "i", "j"]},
+                        {"op": "-", "args": [{"op": "/", "args": [1.0, "n_F"]}, 1.0]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "H_F",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    "H_0",
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "-", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]},
+                        {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "^",
+                  "args": [
+                    {"op": "index", "args": ["lam", "i", "j"]},
+                    {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "H_F_r",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    "H_0",
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "-", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]},
+                        {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}
+                      ]
+                    }
+                  ]
+                },
+                {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]},
+                {
+                  "op": "^",
+                  "args": [
+                    {"op": "index", "args": ["lam", "i", "j"]},
+                    {
+                      "op": "-",
+                      "args": [{"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}, 1.0]
+                    }
+                  ]
+                },
+                {"op": "index", "args": ["lam_r", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "H_F_rr",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "*",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        "H_0",
+                        {
+                          "op": "^",
+                          "args": [
+                            {"op": "-", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]},
+                            {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}
+                          ]
+                        }
+                      ]
+                    },
+                    {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]},
+                    {
+                      "op": "-",
+                      "args": [{"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}, 1.0]
+                    },
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "index", "args": ["lam", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}, 2.0]
+                        }
+                      ]
+                    },
+                    {"op": "^", "args": [{"op": "index", "args": ["lam_r", "i", "j"]}, 2.0]}
+                  ]
+                },
+                {
+                  "op": "*",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        "H_0",
+                        {
+                          "op": "^",
+                          "args": [
+                            {"op": "-", "args": [1.0, {"op": "/", "args": [1.0, "n_F"]}]},
+                            {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}
+                          ]
+                        }
+                      ]
+                    },
+                    {"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]},
+                    {
+                      "op": "^",
+                      "args": [
+                        {"op": "index", "args": ["lam", "i", "j"]},
+                        {
+                          "op": "-",
+                          "args": [{"op": "/", "args": ["n_F", {"op": "+", "args": [{"op": "*", "args": [2.0, "n_F"]}, 2.0]}]}, 1.0]
+                        }
+                      ]
+                    },
+                    {"op": "index", "args": ["lam_rr", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "nu_sqrt",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "sqrt",
+              "args": [
+                {
+                  "op": "+",
+                  "args": [
+                    1.0,
+                    {
+                      "op": "/",
+                      "args": [
+                        {"op": "*", "args": [4.0, {"op": "index", "args": ["H_F", "i", "j"]}, "G_F"]},
+                        {"op": "*", "args": ["k_F", {"op": "index", "args": ["T_surface", "i", "j"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "nu",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {"op": "*", "args": ["k_F", {"op": "index", "args": ["T_surface", "i", "j"]}]},
+                    {"op": "*", "args": [2.0, "G_F"]}
+                  ]
+                },
+                {"op": "+", "args": [1.0, {"op": "index", "args": ["nu_sqrt", "i", "j"]}]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "mu",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                "Q_F",
+                {
+                  "op": "*",
+                  "args": [
+                    "R_F",
+                    {"op": "index", "args": ["T_surface", "i", "j"]},
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["nu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "omega",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                2.0,
+                {"op": "^", "args": [{"op": "*", "args": ["rho_F", "g_F"]}, "n_F"]},
+                "A_F",
+                {"op": "^", "args": [{"op": "-", "args": [{"op": "index", "args": ["H_F_r", "i", "j"]}]}, "n_F"]},
+                {
+                  "op": "exp",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        {"op": "-", "args": ["Q_F"]},
+                        {"op": "*", "args": ["R_F", {"op": "index", "args": ["T_surface", "i", "j"]}]}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "^",
+                  "args": [
+                    {"op": "index", "args": ["mu", "i", "j"]},
+                    {"op": "-", "args": [{"op": "-", "args": ["n_F"]}, 1.0]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "nu_r",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "*",
+                  "args": [
+                    {"op": "/", "args": [{"op": "*", "args": ["k_F", "S_T"]}, {"op": "*", "args": [2.0, "G_F"]}]},
+                    {"op": "+", "args": [1.0, {"op": "index", "args": ["nu_sqrt", "i", "j"]}]}
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        {
+                          "op": "-",
+                          "args": [
+                            {
+                              "op": "*",
+                              "args": [{"op": "index", "args": ["H_F_r", "i", "j"]}, {"op": "index", "args": ["T_surface", "i", "j"]}]
+                            },
+                            {"op": "*", "args": [{"op": "index", "args": ["H_F", "i", "j"]}, "S_T"]}
+                          ]
+                        },
+                        {"op": "index", "args": ["T_surface", "i", "j"]}
+                      ]
+                    },
+                    {"op": "index", "args": ["nu_sqrt", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "mu_r",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {"op": "-", "args": ["Q_F"]},
+                    {
+                      "op": "*",
+                      "args": [
+                        "R_F",
+                        {"op": "index", "args": ["T_surface", "i", "j"]},
+                        {"op": "index", "args": ["T_surface", "i", "j"]},
+                        {
+                          "op": "^",
+                          "args": [
+                            {
+                              "op": "+",
+                              "args": [{"op": "index", "args": ["nu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                            },
+                            2.0
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        "S_T",
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["nu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "*",
+                      "args": [
+                        {"op": "index", "args": ["T_surface", "i", "j"]},
+                        {
+                          "op": "+",
+                          "args": [{"op": "index", "args": ["nu_r", "i", "j"]}, {"op": "index", "args": ["H_F_r", "i", "j"]}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "phi",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {
+                  "op": "+",
+                  "args": [
+                    {"op": "/", "args": [1.0, {"op": "index", "args": ["r", "i", "j"]}]},
+                    {
+                      "op": "/",
+                      "args": [
+                        {"op": "*", "args": ["n_F", {"op": "index", "args": ["H_F_rr", "i", "j"]}]},
+                        {"op": "index", "args": ["H_F_r", "i", "j"]}
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        {"op": "*", "args": ["Q_F", "S_T"]},
+                        {
+                          "op": "*",
+                          "args": [
+                            "R_F",
+                            {"op": "index", "args": ["T_surface", "i", "j"]},
+                            {"op": "index", "args": ["T_surface", "i", "j"]}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [{"op": "+", "args": ["n_F", 1.0]}, {"op": "index", "args": ["mu_r", "i", "j"]}]
+                    },
+                    {"op": "index", "args": ["mu", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "gam",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                {"op": "^", "args": [{"op": "index", "args": ["mu", "i", "j"]}, "n_F"]},
+                {
+                  "op": "exp",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                    }
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [{"op": "index", "args": ["mu_r", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                    },
+                    {
+                      "op": "*",
+                      "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F_r", "i", "j"]}]
+                    }
+                  ]
+                },
+                {"op": "^", "args": [{"op": "index", "args": ["H_F", "i", "j"]}, "n_F"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "M_F",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["omega", "i", "j"]},
+                            {
+                              "op": "-",
+                              "args": [
+                                {
+                                  "op": "/",
+                                  "args": [{"op": "index", "args": ["mu_r", "i", "j"]}, {"op": "index", "args": ["mu", "i", "j"]}]
+                                },
+                                {"op": "index", "args": ["phi", "i", "j"]}
+                              ]
+                            },
+                            {
+                              "op": "-",
+                              "args": [
+                                {
+                                  "op": "*",
+                                  "args": [
+                                    {
+                                      "op": "+",
+                                      "args": [
+                                        24.0,
+                                        {
+                                          "op": "*",
+                                          "args": [
+                                            {
+                                              "op": "*",
+                                              "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                                            },
+                                            {
+                                              "op": "+",
+                                              "args": [
+                                                -24.0,
+                                                {
+                                                  "op": "*",
+                                                  "args": [
+                                                    {
+                                                      "op": "*",
+                                                      "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                                                    },
+                                                    {
+                                                      "op": "+",
+                                                      "args": [
+                                                        12.0,
+                                                        {
+                                                          "op": "*",
+                                                          "args": [
+                                                            {
+                                                              "op": "*",
+                                                              "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                                                            },
+                                                            {
+                                                              "op": "+",
+                                                              "args": [
+                                                                -4.0,
+                                                                {
+                                                                  "op": "*",
+                                                                  "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "op": "exp",
+                                      "args": [
+                                        {
+                                          "op": "*",
+                                          "args": [{"op": "index", "args": ["mu", "i", "j"]}, {"op": "index", "args": ["H_F", "i", "j"]}]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                24.0
+                              ]
+                            }
+                          ]
+                        },
+                        {"op": "index", "args": ["mu", "i", "j"]}
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "*",
+                  "args": [
+                    {"op": "index", "args": ["omega", "i", "j"]},
+                    {"op": "index", "args": ["gam", "i", "j"]},
+                    {"op": "index", "args": ["H_F", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "smb",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                "rho_ice",
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">", "args": [{"op": "index", "args": ["r", "i", "j"]}, {"op": "-", "args": ["L_F", 1.0]}]},
+                    {"op": "-", "args": ["ablation"]},
+                    {"op": "index", "args": ["M_F", "i", "j"]}
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "tests": [
+        {
+          "id": "testf_surface_step1",
+          "description": "Surface mass balance and temperature at six cells (the centre, inside, the margin, outside) against stage1/dumps/fullmodel/surface_ocean/columns.csv, step 1 (C++ cell (i, j) is esm cell (i+1, j+1)).",
+          "time_span": {"start": 0.0, "end": 1.0},
+          "assertions": [
+            {
+              "variable": "smb",
+              "time": 0.0,
+              "coords": {"x": 1, "y": 1},
+              "expected": -5.767355164628965e-07,
+              "tolerance": {"rel": 1e-12}
+            },
+            {
+              "variable": "T_surface",
+              "time": 0.0,
+              "coords": {"x": 1, "y": 1},
+              "expected": 243.71996436367834,
+              "tolerance": {"rel": 1e-14}
+            },
+            {
+              "variable": "smb",
+              "time": 0.0,
+              "coords": {"x": 24, "y": 10},
+              "expected": -4.038188055123759e-07,
+              "tolerance": {"rel": 1e-12}
+            },
+            {
+              "variable": "T_surface",
+              "time": 0.0,
+              "coords": {"x": 24, "y": 10},
+              "expected": 232.84677419354838,
+              "tolerance": {"rel": 1e-14}
+            },
+            {
+              "variable": "smb",
+              "time": 0.0,
+              "coords": {"x": 6, "y": 11},
+              "expected": -3.6402951832044385e-07,
+              "tolerance": {"rel": 1e-12}
+            },
+            {
+              "variable": "T_surface",
+              "time": 0.0,
+              "coords": {"x": 6, "y": 11},
+              "expected": 233.99132312961996,
+              "tolerance": {"rel": 1e-14}
+            },
+            {
+              "variable": "smb",
+              "time": 0.0,
+              "coords": {"x": 16, "y": 16},
+              "expected": 2.4605525961988518e-06,
+              "tolerance": {"rel": 1e-12}
+            },
+            {
+              "variable": "T_surface",
+              "time": 0.0,
+              "coords": {"x": 16, "y": 16},
+              "expected": 223.1500167,
+              "tolerance": {"rel": 1e-14}
+            },
+            {
+              "variable": "smb",
+              "time": 0.0,
+              "coords": {"x": 21, "y": 16},
+              "expected": 5.472865470616301e-07,
+              "tolerance": {"rel": 1e-12}
+            },
+            {
+              "variable": "T_surface",
+              "time": 0.0,
+              "coords": {"x": 21, "y": 16},
+              "expected": 227.9983870967742,
+              "tolerance": {"rel": 1e-14}
+            },
+            {
+              "variable": "smb",
+              "time": 0.0,
+              "coords": {"x": 28, "y": 16},
+              "expected": -2.648212704077156e-07,
+              "tolerance": {"rel": 1e-12}
+            },
+            {
+              "variable": "T_surface",
+              "time": 0.0,
+              "coords": {"x": 28, "y": 16},
+              "expected": 234.78612903225806,
+              "tolerance": {"rel": 1e-14}
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

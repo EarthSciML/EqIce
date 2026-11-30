@@ -1241,3 +1241,78 @@ eqice/
     build/             # build scripts + artifacts (gitignored)
     pism/, petsc/      # vendored sources (gitignored)
 ```
+
+## Milestone 5 (continued) — Stage 3 rewritten for EarthSciIntegrator (branch stage3-rewrite, run 1, 2026-11-30)
+
+The WIP `stage3/eqice.esm` hand-chained IceModel::step inside the model (FlowStep → SourceStep →
+CalvingSubstep → BedSubstep, two SSA copies, the SSA in pseudo-time relaxation form). Rewritten to
+EarthSciIntegrator's requirements (the integrator states how to step; the model states the physics):
+
+- **esm 2.6, one component per process**, mounted by reference in `stage3/eqice.esm` and sharing one
+  thickness, bed, mask and yield stress through couplings: `ssa` (the momentum balance as `0 ~ g`, nuH
+  and the basal drag as observeds a Picard solve freezes), `sia`, `stress_balance` (the fields PISM stores
+  after the solve), `geometry` (H; the flow step as a legacy increment; mask, surface; consistency map),
+  `mass_sources`, `yield_stress`, `bed`, `testf_surface`, `ocean`; operator libraries `grid_operators`
+  (PISM's periodic DMDA ghosts), `pism_operators`, `ssa_operators`; stage-2 libraries renamed to esm 2.6
+  fields.
+- **`stage3/eqice.run.json`**: PISM's step order as maps, a `solve` node and ForwardEuler leaves.
+- **Tests**: testf_surface 12/12 (rel 1e-12; exactFG's accumulation written out), yield_stress 9/9,
+  bed 16/16 against the full-model dumps. All documents validate with the EarthSciAST 0.17.0 CLI.
+- **`stage3/DUMP_MAP.md`** and **`stage3/harness/`** (dump readers, the map as data, per-stage drivers
+  that plan and run a stage on a window of the grid with EarthSciIntegrator's Rust planner and runtime).
+- **Planner (EarthSciIntegrator main af5da0d)**: the full config is refused at the maps
+  (`unsupported_map_operator`) and the observed step limits (`unsupported_step_limit`), both M4b work in
+  progress; without them it plans at 7 x 7.
+- **C++ findings**: bugs.md #12 (62-level fine grid from a floating-point ceil), #13 (resolution floor).
+- **Not yet**: energy, age, hydrology, calving/front retreat, part-grid, the SIA 3-D velocities; they wait
+  for decisions listed in the run notes (vertical grid of energy/age, stored stress-balance fields,
+  boundary rows and drainage as maps, hydrology clipping, inert processes, initial state).
+
+### Run 1, continued (after the user's answers to Q1–Q11)
+
+- **Components added:** `energy.esm` (enthalpy on the 61 storage levels; coefficients and Dirichlet rows set by
+  the `energy_boundary` map, drainage and basal melt by `energy_post`), `age.esm`, `hydrology.esm` (Routing as
+  a substep increment plus the `hydrology_clip` map and the cfl/diffusive limits), `calving.esm` (float kill
+  and thickness calving; rates and the retreat geometry update deferred); the SIA's 3-D velocities, vertical
+  velocity and strain heating; stored fields as states without tendency (map targets).
+- **Initial state:** `data/make_testf_initial.py` writes `data/testf_initial.nc` (gitignored) from the step-1
+  C++ inputs; `eqice.esm`'s `init` model reads it through data-fed parameters and `ic` equations.
+- **Planning:** the whole `eqice.run.json` plans at 7 x 7 with EarthSciIntegrator's `m4b-maps-limits` branch;
+  with the data and the `every` node replaced (the runtime example implements neither yet) all five steps
+  run on a 7 x 7 window.
+- **Checks on windows:** 3-D velocities, w and strain heating match the C++ to 6e-16; the energy/age step
+  matches a numpy replica of PISM's scheme on the storage grid; the storage grid itself differs from PISM's
+  62-level fine grid by up to 1.3e3 J/kg just below the surface (42 J/kg deeper) on step 1, and age likewise
+  near the surface; hydrology: W_till bit-exact, W to 1.1e-5.
+- **Test F at full size, per stage:** Slurm job 12850436 (secondary, qos normal; `EQICE_TESTF_MODE=stages`,
+  `EQICE_TESTF_INJECT=1`), eqice 667a452, EarthSciIntegrator m4b-eqice-planner b9dc46a; output under
+  /scratch/ctessum/eqice-testf/runs/. SSA and hydrology results are provisional (the PISM norm, nuH
+  under-relaxation and the subcycle resolution key are not in the integrator yet); the chained run waits.
+  Hydrology refused there (NaN band at W = 0), fixed in 055c8ac and rerun as job 12850521.
+- **SSA stage at full size with PISM's norm and GMRES/ILU(0)** (job 12850642): unchanged (6.7e-8 on step 1,
+  2.5e-4 on steps 2-5, 1 Picard iteration as the C++), so the difference is neither the norm nor the dense
+  solve. PISM starts each step's Picard iteration from the previous step's velocity and stops after one
+  iteration; the stage started from 0. Warm-starting the stage from the C++ velocity (job 12850687) is refused
+  by the planner's band check at that state (central differences off by ~1e-3); the warm start is opt-in
+  (EQICE_SSA_WARM_START=1) until that is fixed.
+- **Chained 5-step Test F (provisional):** Slurm job 12851399, eqice b1df9ed, EarthSciIntegrator m4b-eqice-planner e92e161, data-fed initial state; nuH under-relaxation and the subcycle resolution key not in yet.
+  Result (13 min 41 s): every field within tolerance after every year: H to 3.0e-16, enthalpy to 1.4e-15,
+  age to 1.1e-15, bed to 2.1e-11, tauc to 3.6e-16, W to 2.8e-9, W_till to 1.5e-13, basal melt to 1.5e-13
+  (relative to the field's largest value).
+- **Final Test F** (eqice 88150dd; EarthSciIntegrator m4b-eqice-planner 2116b10; eqice.run.json with PISM's
+  recovery ladder, nuH under-relaxed by 0.8 then epsilon raised fourfold up to five times, and hydrology
+  substeps with no resolution floor). Jobs 12852330/12852331 failed at start: both rewrote
+  data/testf_initial.nc at once (fixed in cba7b28 by writing under a temporary name and renaming).
+  - Per-stage, Slurm job 12852409 (4 min 43 s), every stage x every step within tolerance; the largest
+    error relative to the field's largest value over steps 1-5: H after flow 5.6e-25, H after sources
+    1.5e-16, enthalpy 4.5e-16, age 3.8e-16, basal melt 1.7e-14, W 4.3e-15, W_till 7.0e-16, bed 2.1e-11,
+    bed load 1.5e-16, calving 0. SSA with the warm start (the previous step's C++ velocity; 0 on step 1):
+    u and v to 6.7e-8 on step 1 and 8.0e-10 to 8.4e-10 on steps 2-5 (was 2.5e-4 without the warm start),
+    one Picard iteration each step, as in the C++.
+  - The per-stage hydrology 3e-5 earlier was the harness, not the model: the stage did not feed the bed
+    elevation (it defaulted to 0) while the Test F bed subsides by millimetres a year, changing the
+    hydraulic potential. With hydrology.topg from bed/columns.csv topg_in it matches to round-off.
+  - Chained 5 steps, Slurm job 12852410 (15 min 11 s, data-fed initial state, step limits after the SSA
+    solve): every field within tolerance after every year; worst over the five years: H 3.0e-16, enthalpy
+    1.4e-15, age 1.1e-15, bed 2.1e-11, tauc 3.6e-16, W 5.3e-13 (was 2.8e-9 with the 1 s substep floor),
+    W_till 1.5e-13, basal melt 1.5e-13.

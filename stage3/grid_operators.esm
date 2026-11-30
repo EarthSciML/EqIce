@@ -1,0 +1,216 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "grid_operators",
+    "description": "Periodic neighbour gathers on the PISM horizontal grid (stage 3 of the eqice project). PISM's PETSc DMDA is created with DM_BOUNDARY_PERIODIC in both horizontal directions whatever the grid's declared periodicity (stage1/pism/src/util/Grid.cc:524), so every stencil read of a neighbour outside the domain reads the cell on the opposite edge. Each operator returns the field X gathered at one neighbour, east(X)[i, j] = X[i+1, j] with X[1, j] at i = NX, and so on; the 3-D forms gather a field over x * y * zlev the same way. A stencil written with these reads exactly what PISM's ghosted arrays hold. The importing document closes NX, NY and NZ.",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "grid:cartesian_uniform_2d"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels along zlev."}
+  },
+  "operators": {
+    "east": {
+      "description": "East neighbour of a field over x * y: X[i+1, j] in the interior, X[1, j] at i = NX (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[1, {"op": "-", "args": ["NX", 1]}], [1, "NY"]], [["NX", "NX"], [1, "NY"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [1, {"op": "-", "args": ["NX", 1]}], "j": [1, "NY"]},
+            "expr": {"op": "index", "args": ["X", {"op": "+", "args": ["i", 1]}, "j"]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": ["NX", "NX"], "j": [1, "NY"]},
+            "expr": {"op": "index", "args": ["X", 1, "j"]}
+          }
+        ]
+      }
+    },
+    "west": {
+      "description": "West neighbour of a field over x * y: X[i-1, j] in the interior, X[NX, j] at i = 1 (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[2, "NX"], [1, "NY"]], [[1, 1], [1, "NY"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [2, "NX"], "j": [1, "NY"]},
+            "expr": {"op": "index", "args": ["X", {"op": "-", "args": ["i", 1]}, "j"]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [1, 1], "j": [1, "NY"]},
+            "expr": {"op": "index", "args": ["X", "NX", "j"]}
+          }
+        ]
+      }
+    },
+    "north": {
+      "description": "North neighbour of a field over x * y: X[i, j+1] in the interior, X[i, 1] at j = NY (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[1, "NX"], [1, {"op": "-", "args": ["NY", 1]}]], [[1, "NX"], ["NY", "NY"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [1, "NX"], "j": [1, {"op": "-", "args": ["NY", 1]}]},
+            "expr": {"op": "index", "args": ["X", "i", {"op": "+", "args": ["j", 1]}]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [1, "NX"], "j": ["NY", "NY"]},
+            "expr": {"op": "index", "args": ["X", "i", 1]}
+          }
+        ]
+      }
+    },
+    "south": {
+      "description": "South neighbour of a field over x * y: X[i, j-1] in the interior, X[i, NY] at j = 1 (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[1, "NX"], [2, "NY"]], [[1, "NX"], [1, 1]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [1, "NX"], "j": [2, "NY"]},
+            "expr": {"op": "index", "args": ["X", "i", {"op": "-", "args": ["j", 1]}]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": [1, "NX"], "j": [1, 1]},
+            "expr": {"op": "index", "args": ["X", "i", "NY"]}
+          }
+        ]
+      }
+    },
+    "east3": {
+      "description": "East neighbour of a field over x * y * zlev: X[i+1, j] in the interior, X[1, j] at i = NX (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[1, {"op": "-", "args": ["NX", 1]}], [1, "NY"], [1, "NZ"]], [["NX", "NX"], [1, "NY"], [1, "NZ"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [1, {"op": "-", "args": ["NX", 1]}], "j": [1, "NY"], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", {"op": "+", "args": ["i", 1]}, "j", "k"]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": ["NX", "NX"], "j": [1, "NY"], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", 1, "j", "k"]}
+          }
+        ]
+      }
+    },
+    "west3": {
+      "description": "West neighbour of a field over x * y * zlev: X[i-1, j] in the interior, X[NX, j] at i = 1 (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[2, "NX"], [1, "NY"], [1, "NZ"]], [[1, 1], [1, "NY"], [1, "NZ"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [2, "NX"], "j": [1, "NY"], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", {"op": "-", "args": ["i", 1]}, "j", "k"]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [1, 1], "j": [1, "NY"], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", "NX", "j", "k"]}
+          }
+        ]
+      }
+    },
+    "north3": {
+      "description": "North neighbour of a field over x * y * zlev: X[i, j+1] in the interior, X[i, 1] at j = NY (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[1, "NX"], [1, {"op": "-", "args": ["NY", 1]}], [1, "NZ"]], [[1, "NX"], ["NY", "NY"], [1, "NZ"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [1, "NX"], "j": [1, {"op": "-", "args": ["NY", 1]}], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", "i", {"op": "+", "args": ["j", 1]}, "k"]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [1, "NX"], "j": ["NY", "NY"], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", "i", 1, "k"]}
+          }
+        ]
+      }
+    },
+    "south3": {
+      "description": "South neighbour of a field over x * y * zlev: X[i, j-1] in the interior, X[i, NY] at j = 1 (periodic).",
+      "params": ["X"],
+      "body": {
+        "op": "makearray",
+        "args": [],
+        "regions": [[[1, "NX"], [2, "NY"], [1, "NZ"]], [[1, "NX"], [1, 1], [1, "NZ"]]],
+        "values": [
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [1, "NX"], "j": [2, "NY"], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", "i", {"op": "-", "args": ["j", 1]}, "k"]}
+          },
+          {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": [1, "NX"], "j": [1, 1], "k": [1, "NZ"]},
+            "expr": {"op": "index", "args": ["X", "i", "NY", "k"]}
+          }
+        ]
+      }
+    }
+  }
+}

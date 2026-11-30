@@ -1,0 +1,297 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "pism_operators",
+    "description": "Operator library for the stage-3 eqice components (stage 3 of the eqice project): the cell-type predicates of util/Mask.hh (ice-free, ice-free ocean, floating ice, grounded, grounded ice; the icy predicate pism_icy comes from ../stage2/geometry_templates.esm), the SIAFD Haseloff surface-gradient machinery (surface_gradient_haseloff of SIAFD.cc: the marine-margin/ice-cliff averaging weight, the primary centered gradient, and the two cross-orientation weighted averages with their w == 0 two-point fallbacks), the surface-gradient magnitude at a staggered point, and the partial-top-interval cap of the SIA diffusivity integral. Free names in bodies (dx, dy) resolve against the importing model's declared parameters (esm-spec 9.6.1); a body that calls a definition of another library needs the importing model to import that library too. Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/sia/SIAFD.cc, stage1/pism/src/util/Mask.hh)."
+  },
+  "operators": {
+    "pism_ice_free": {
+      "description": "Mask predicate ice_free(m): true for ice-free bedrock (0) and ice-free ocean (4), the PISM mask::ice_free (util/Mask.hh).",
+      "params": ["m"],
+      "match": {"op": "pism_ice_free", "args": ["m"]},
+      "body": {"op": "or", "args": [{"op": "==", "args": ["m", 0.0]}, {"op": "==", "args": ["m", 4.0]}]}
+    },
+    "pism_ice_free_ocean": {
+      "description": "Mask predicate ice_free_ocean(m): true for the ice-free-ocean mask value 4 (util/Mask.hh).",
+      "params": ["m"],
+      "match": {"op": "pism_ice_free_ocean", "args": ["m"]},
+      "body": {"op": "==", "args": ["m", 4.0]}
+    },
+    "pism_floating_ice": {
+      "description": "Mask predicate floating_ice(m): true for the floating-ice mask value 3 (util/Mask.hh).",
+      "params": ["m"],
+      "match": {"op": "pism_floating_ice", "args": ["m"]},
+      "body": {"op": "==", "args": ["m", 3.0]}
+    },
+    "haseloff_weight": {
+      "description": "SIAFD::surface_gradient_haseloff averaging weight: 1 in the default case, 0 at marine margins (floating ice next to ice-free ocean, in either order) and at ice cliffs (icy ice next to ice-free ice with the ice-free surface HIGHER than the icy surface, in either order). Applies to both orientations (w_i for the x-derivative with (mc, hc) the current cell and (mn, hn) the east neighbor; w_j for the y-derivative with the north neighbor).",
+      "params": ["mc", "mn", "hc", "hn"],
+      "match": {"op": "haseloff_weight", "args": ["mc", "mn", "hc", "hn"]},
+      "body": {
+        "op": "ifelse",
+        "args": [
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "and",
+                "args": [{"op": "pism_floating_ice", "args": ["mc"]}, {"op": "pism_ice_free_ocean", "args": ["mn"]}]
+              },
+              {
+                "op": "and",
+                "args": [{"op": "pism_ice_free_ocean", "args": ["mc"]}, {"op": "pism_floating_ice", "args": ["mn"]}]
+              }
+            ]
+          },
+          0.0,
+          {
+            "op": "ifelse",
+            "args": [
+              {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "and",
+                    "args": [
+                      {"op": "pism_icy", "args": ["mc"]},
+                      {"op": "pism_ice_free", "args": ["mn"]},
+                      {"op": ">", "args": ["hn", "hc"]}
+                    ]
+                  },
+                  {
+                    "op": "and",
+                    "args": [
+                      {"op": "pism_ice_free", "args": ["mc"]},
+                      {"op": "pism_icy", "args": ["mn"]},
+                      {"op": ">", "args": ["hc", "hn"]}
+                    ]
+                  }
+                ]
+              },
+              0.0,
+              1.0
+            ]
+          }
+        ]
+      }
+    },
+    "haseloff_gradient": {
+      "description": "SIAFD::surface_gradient_haseloff primary gradient: h_x(i,j,0) = w_i*(h(i+1,j) - h(i,j))/dx and h_y(i,j,1) = w_j*(h(i,j+1) - h(i,j))/dy (the centered difference times the weight; the weight is 0 exactly where the C++ sets the gradient to 0, and 1 elsewhere).",
+      "params": ["w", "h_c", "h_n", "d"],
+      "match": {"op": "haseloff_gradient", "args": ["w", "h_c", "h_n", "d"]},
+      "body": {"op": "*", "args": ["w", {"op": "/", "args": [{"op": "-", "args": ["h_n", "h_c"]}, "d"]}]}
+    },
+    "haseloff_hx1": {
+      "description": "SIAFD::surface_gradient_haseloff x-derivative at the j-offset staggered point h_x(i,j,1): when w_j > 0 the weighted average of the four surrounding h_x0 values with W = sum of the four w_i weights (0 if W == 0); when w_j == 0 the two-point average of the icy row (h_x0(i,j) + h_x0(i-1,j) over w_i(i,j) + w_i(i-1,j)) when the current cell is icy, else the two-point average of the ice-free row (h_x0(i-1,j+1) + h_x0(i,j+1) over w_i(i-1,j+1) + w_i(i,j+1)). Argument order: w_j, icy current-cell flag, h_x0 at (i,j), (i-1,j), (i-1,j+1), (i,j+1), then w_i at the same four cells.",
+      "params": ["w_j", "icy_c", "hx_cc", "hx_wc", "hx_wn", "hx_cn", "wi_cc", "wi_wc", "wi_wn", "wi_cn"],
+      "match": {
+        "op": "haseloff_hx1",
+        "args": ["w_j", "icy_c", "hx_cc", "hx_wc", "hx_wn", "hx_cn", "wi_cc", "wi_wc", "wi_wn", "wi_cn"]
+      },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          {"op": ">", "args": ["w_j", 0.0]},
+          {
+            "op": "ifelse",
+            "args": [
+              {"op": ">", "args": [{"op": "+", "args": ["wi_cc", "wi_wc", "wi_wn", "wi_cn"]}, 0.0]},
+              {
+                "op": "/",
+                "args": [
+                  {"op": "+", "args": ["hx_cc", "hx_wc", "hx_wn", "hx_cn"]},
+                  {"op": "+", "args": ["wi_cc", "wi_wc", "wi_wn", "wi_cn"]}
+                ]
+              },
+              0.0
+            ]
+          },
+          {
+            "op": "ifelse",
+            "args": [
+              "icy_c",
+              {
+                "op": "ifelse",
+                "args": [
+                  {"op": ">", "args": [{"op": "+", "args": ["wi_cc", "wi_wc"]}, 0.0]},
+                  {
+                    "op": "/",
+                    "args": [{"op": "+", "args": ["hx_cc", "hx_wc"]}, {"op": "+", "args": ["wi_cc", "wi_wc"]}]
+                  },
+                  0.0
+                ]
+              },
+              {
+                "op": "ifelse",
+                "args": [
+                  {"op": ">", "args": [{"op": "+", "args": ["wi_wn", "wi_cn"]}, 0.0]},
+                  {
+                    "op": "/",
+                    "args": [{"op": "+", "args": ["hx_wn", "hx_cn"]}, {"op": "+", "args": ["wi_wn", "wi_cn"]}]
+                  },
+                  0.0
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "haseloff_hy0": {
+      "description": "SIAFD::surface_gradient_haseloff y-derivative at the i-offset staggered point h_y(i,j,0): when w_i > 0 the weighted average of the four surrounding h_y1 values with W = sum of the four w_j weights (0 if W == 0); when w_i == 0 the two-point average of the icy column (h_y1(i,j) + h_y1(i,j-1) over w_j(i,j) + w_j(i,j-1)) when the current cell is icy, else the two-point average of the ice-free column (h_y1(i+1,j-1) + h_y1(i+1,j) over w_j(i+1,j-1) + w_j(i+1,j)). Argument order: w_i, icy current-cell flag, h_y1 at (i,j), (i,j-1), (i+1,j-1), (i+1,j), then w_j at the same four cells.",
+      "params": ["w_i", "icy_c", "hy_cc", "hy_cs", "hy_ns", "hy_nc", "wj_cc", "wj_cs", "wj_ns", "wj_nc"],
+      "match": {
+        "op": "haseloff_hy0",
+        "args": ["w_i", "icy_c", "hy_cc", "hy_cs", "hy_ns", "hy_nc", "wj_cc", "wj_cs", "wj_ns", "wj_nc"]
+      },
+      "body": {
+        "op": "ifelse",
+        "args": [
+          {"op": ">", "args": ["w_i", 0.0]},
+          {
+            "op": "ifelse",
+            "args": [
+              {"op": ">", "args": [{"op": "+", "args": ["wj_cc", "wj_cs", "wj_ns", "wj_nc"]}, 0.0]},
+              {
+                "op": "/",
+                "args": [
+                  {"op": "+", "args": ["hy_cc", "hy_cs", "hy_ns", "hy_nc"]},
+                  {"op": "+", "args": ["wj_cc", "wj_cs", "wj_ns", "wj_nc"]}
+                ]
+              },
+              0.0
+            ]
+          },
+          {
+            "op": "ifelse",
+            "args": [
+              "icy_c",
+              {
+                "op": "ifelse",
+                "args": [
+                  {"op": ">", "args": [{"op": "+", "args": ["wj_cc", "wj_cs"]}, 0.0]},
+                  {
+                    "op": "/",
+                    "args": [{"op": "+", "args": ["hy_cc", "hy_cs"]}, {"op": "+", "args": ["wj_cc", "wj_cs"]}]
+                  },
+                  0.0
+                ]
+              },
+              {
+                "op": "ifelse",
+                "args": [
+                  {"op": ">", "args": [{"op": "+", "args": ["wj_ns", "wj_nc"]}, 0.0]},
+                  {
+                    "op": "/",
+                    "args": [{"op": "+", "args": ["hy_ns", "hy_nc"]}, {"op": "+", "args": ["wj_ns", "wj_nc"]}]
+                  },
+                  0.0
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "sia_face_alpha": {
+      "description": "Surface-gradient magnitude at a staggered point alpha = sqrt(h_x^2 + h_y^2) (SIAFD::compute_diffusivity), assembled from the orientation's two Haseloff gradient components.",
+      "params": ["gx", "gy"],
+      "match": {"op": "sia_face_alpha", "args": ["gx", "gy"]},
+      "body": {
+        "op": "sqrt",
+        "args": [{"op": "+", "args": [{"op": "^", "args": ["gx", 2]}, {"op": "^", "args": ["gy", 2]}]}]
+      }
+    },
+    "sia_D_cap": {
+      "description": "Partial-top-interval cap of the SIA diffusivity integral: (1/2) depth^2 delta at the last level below the ice surface, the (1/2) dz (0 + depth*delta) trapezoid over dz = thk - z[ks] of SIAFD::compute_diffusivity (depth = thk - z[ks], so the cap is 0.5*depth^2*delta).",
+      "params": ["depth", "delta"],
+      "match": {"op": "sia_D_cap", "args": ["depth", "delta"]},
+      "body": {"op": "*", "args": [0.5, {"op": "^", "args": ["depth", 2]}, "delta"]}
+    },
+    "pism_grounded": {
+      "description": "Mask predicate grounded(m) of util/Mask.hh: not ocean, i.e. ice-free bedrock (0) or grounded ice (2).",
+      "params": ["m"],
+      "body": {"op": "<=", "args": ["m", 2.0]}
+    },
+    "pism_grounded_ice": {
+      "description": "Mask predicate grounded_ice(m) of util/Mask.hh: grounded ice (2).",
+      "params": ["m"],
+      "body": {"op": "==", "args": ["m", 2.0]}
+    },
+    "pism_flux_out": {
+      "description": "Thickness that the outgoing fluxes of one cell remove in a step dt (details::flux_out of geometry/flux_limiter.cc): dt ((max(Q_e, 0) + max(-Q_w, 0))/dx + (max(Q_n, 0) + max(-Q_s, 0))/dy), with Q_e, Q_w, Q_n, Q_s the fluxes through the cell's east, west, north and south faces.",
+      "params": ["Q_e", "Q_w", "Q_n", "Q_s", "dt"],
+      "body": {
+        "op": "*",
+        "args": [
+          "dt",
+          {
+            "op": "+",
+            "args": [
+              {
+                "op": "/",
+                "args": [
+                  {
+                    "op": "+",
+                    "args": [{"op": "max", "args": ["Q_e", 0.0]}, {"op": "max", "args": [{"op": "-", "args": ["Q_w"]}, 0.0]}]
+                  },
+                  "dx"
+                ]
+              },
+              {
+                "op": "/",
+                "args": [
+                  {
+                    "op": "+",
+                    "args": [{"op": "max", "args": ["Q_n", 0.0]}, {"op": "max", "args": [{"op": "-", "args": ["Q_s"]}, 0.0]}]
+                  },
+                  "dy"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "pism_face_flux_limit": {
+      "description": "Limited thickness F moved through one face in a step (flux_limiter of geometry/flux_limiter.cc): with F_out_c and F_out_n the outgoing thickness of the cell and of its neighbour across the face and x_c, x_n their available thickness, max(min(F, max(F, 0) x_c / F_out_c), -max(-F, 0) x_n / F_out_n), each scaled term 0 where its F_out is 0. Positive F leaves the cell.",
+      "params": ["F", "F_out_c", "F_out_n", "x_c", "x_n"],
+      "body": {
+        "op": "max",
+        "args": [
+          {
+            "op": "min",
+            "args": [
+              "F",
+              {
+                "op": "ifelse",
+                "args": [
+                  {"op": "!=", "args": ["F_out_c", 0.0]},
+                  {"op": "*", "args": [{"op": "/", "args": [{"op": "max", "args": ["F", 0.0]}, "F_out_c"]}, "x_c"]},
+                  0.0
+                ]
+              }
+            ]
+          },
+          {
+            "op": "ifelse",
+            "args": [
+              {"op": "!=", "args": ["F_out_n", 0.0]},
+              {
+                "op": "*",
+                "args": [
+                  {
+                    "op": "/",
+                    "args": [{"op": "-", "args": [{"op": "max", "args": [{"op": "-", "args": ["F"]}, 0.0]}]}, "F_out_n"]
+                  },
+                  "x_n"
+                ]
+              },
+              0.0
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,10 +1,10 @@
 {
-  "esm": "1.0.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "ice_rheology_templates",
     "description": "Expression-template library for the PISM ice-rheology component (stage 2 of the eqice project). Carries the enthalpy-converter map (E,p -> T, T_pa, omega, is_temperate, E_cts, E_l, T_m), the Glen-Nye flow-law softness factors (Paterson-Budd, Arrhenius cold/warm, Hooke, GPBLD), the flow/hardness power laws, the regularized effective viscosity, and the Goldsby-Kohlstedt hybrid flow decomposition. Free names in template bodies (constants such as c_ice, T_melting, R_ideal_gas, ...) resolve against the importing model's declared parameters (esm-spec §9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/rheology/*, stage1/pism/src/util/EnthalpyConverter.cc)."
   },
-  "expression_templates": {
+  "operators": {
     "pressure_melting_temperature": {
       "description": "Pressure melting point T_m(p) = T_melting - beta*p (EnthalpyConverter::melting_temperature).",
       "params": ["p"],

@@ -1,0 +1,189 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "calving",
+    "description": "The thickness updates of PISM's front-retreat step (stage 3 of the eqice project): float-kill calving, then thickness calving at the ice front, as the source of the front_retreat map (stage1/instrument/instrument_icemodel.cc front_retreat_step, FloatKill::update, CalvingAtThickness::update). Every ice-free ocean cell counts as open ocean (PISM's identify_open_ocean flood fill, which only differs for enclosed lakes, is not modelled). Not yet modelled (QUESTIONS.md Q6): the eigen, von Mises and Hayhurst calving rates and the frontal melt, which only act through the front-retreat geometry update, also deferred, with part-grid. All of it is inert on Test F, which has no floating ice. Reference implementation: PISM v2.3.2 (stage1/pism/src/frontretreat/calving/FloatKill.cc, CalvingAtThickness.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:calving"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "Calving": {
+      "operator_imports": [{"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}}],
+      "variables": {
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "threshold": {
+          "type": "parameter",
+          "units": "m",
+          "default": 300.0,
+          "description": "Thickness below which floating ice at the front calves (calving.thickness_calving.threshold).",
+          "shape": ["x", "y"]
+        },
+        "float_kill": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.0,
+          "description": "1 when float-kill calving is on (calving.methods)."
+        },
+        "thickness_calving": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.0,
+          "description": "1 when thickness calving is on (calving.methods)."
+        },
+        "H_fk": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Thickness after float kill: every floating cell emptied (FloatKill::update with margin_only off and calve_near_grounding_line on).",
+          "shape": ["x", "y"]
+        },
+        "mask_fk": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Cell type after float kill (an emptied cell is ice-free ocean).",
+          "shape": ["x", "y"]
+        },
+        "mask_fk_e": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_fk of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_fk_w": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_fk of the west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_fk_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_fk of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_fk_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_fk of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "H_calved": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Thickness after float kill and thickness calving: floating ice next to ice-free ocean thinner than threshold emptied (CalvingAtThickness::update). Source of the front_retreat map.",
+          "shape": ["x", "y"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "H_fk",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "==", "args": ["float_kill", 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 3.0]}
+                  ]
+                },
+                0.0,
+                {"op": "index", "args": ["H", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "mask_fk",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "==", "args": ["float_kill", 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 3.0]}
+                  ]
+                },
+                4.0,
+                {"op": "index", "args": ["mask", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {"lhs": "mask_fk_e", "rhs": {"op": "east", "args": ["mask_fk"]}},
+        {"lhs": "mask_fk_w", "rhs": {"op": "west", "args": ["mask_fk"]}},
+        {"lhs": "mask_fk_n", "rhs": {"op": "north", "args": ["mask_fk"]}},
+        {"lhs": "mask_fk_s", "rhs": {"op": "south", "args": ["mask_fk"]}},
+        {
+          "lhs": "H_calved",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "==", "args": ["thickness_calving", 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["mask_fk", "i", "j"]}, 3.0]},
+                    {
+                      "op": "or",
+                      "args": [
+                        {"op": "==", "args": [{"op": "index", "args": ["mask_fk_e", "i", "j"]}, 4.0]},
+                        {"op": "==", "args": [{"op": "index", "args": ["mask_fk_w", "i", "j"]}, 4.0]},
+                        {"op": "==", "args": [{"op": "index", "args": ["mask_fk_n", "i", "j"]}, 4.0]},
+                        {"op": "==", "args": [{"op": "index", "args": ["mask_fk_s", "i", "j"]}, 4.0]}
+                      ]
+                    },
+                    {
+                      "op": "<",
+                      "args": [{"op": "index", "args": ["H_fk", "i", "j"]}, {"op": "index", "args": ["threshold", "i", "j"]}]
+                    }
+                  ]
+                },
+                0.0,
+                {"op": "index", "args": ["H_fk", "i", "j"]}
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

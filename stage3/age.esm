@@ -1,0 +1,775 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "age",
+    "description": "PISM's ice age (stage 3 of the eqice project). The state is the age on the 61 storage levels; each step is solved on PISM's fine levels through a working field age_f, as AgeColumnSystem does: the energy_boundary map interpolates age and the 3-D velocity to the fine levels (column_interpolation.esm), sets age 0 at the surface, above it, at an upwelling base and in ice-free columns, and stores the neighbour profiles of the horizontal advection; d(age)/dt + u . grad(age) = 1 with first-order upwinding, the vertical term the column summand (implicit) and the horizontal advection and aging pointwise summands read at the old state; the age_post map interpolates back. Reference implementation: PISM v2.3.2 (stage1/pism/src/age/AgeColumnSystem.cc, AgeModel.cc; util/ColumnInterpolation.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:age"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."},
+    "NZF": {
+      "type": "integer",
+      "default": 62,
+      "description": "Number of fine levels of PISM's column solves, ceil(Lz/dz) + 1 (62 on Test F, bugs.md #12)."
+    }
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"},
+    "lev_f": {"kind": "interval", "size": "NZF"}
+  },
+  "models": {
+    "Age": {
+      "operator_imports": [
+        {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
+        {"ref": "./column_interpolation.esm"},
+        {"ref": "../stage2/age_templates.esm"}
+      ],
+      "variables": {
+        "age": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Ice age on the 61 storage levels, PISM's state: the age_post map writes the step's result back from the fine levels. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_f": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Age on PISM's fine levels during the column step: set from age by the energy_boundary map (coarse_to_fine, with the Dirichlet rows), advanced by the column step, read back by age_post.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_fe": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Age of the east neighbour column on this column's fine levels, set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_fw": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Age of the west neighbour column on this column's fine levels, set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_fn": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Age of the north neighbour column on this column's fine levels, set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_fs": {
+          "type": "unknown",
+          "units": "s",
+          "default": 0.0,
+          "description": "Age of the south neighbour column on this column's fine levels, set by energy_boundary: the old-time values the horizontal advection reads. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "u_f": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "The x velocity on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "v_f": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "The y velocity on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "w_f": {
+          "type": "unknown",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "The vertical velocity on the fine levels, set by energy_boundary. Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "u3": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, x component, stored after the SSA solve (from sb.u3).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "v3": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, y component, stored after the SSA solve (from sb.v3).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "w3": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "3-D ice velocity, vertical component, stored after the SSA solve (from sb.w3).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "Lz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 4000.0,
+          "description": "Height of the computational box (grid.Lz)."
+        },
+        "dz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 66.66666666666667,
+          "description": "Storage-level spacing Lz/(Mz - 1)."
+        },
+        "dz_f": {
+          "type": "parameter",
+          "units": "m",
+          "default": 65.57377049180327,
+          "description": "Fine-level spacing Lz/(Mz_fine - 1) (columnSystemCtx::init_fine_grid)."
+        },
+        "z": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Storage levels k dz, the top one exactly Lz (compute_vertical_levels).",
+          "shape": ["zlev"]
+        },
+        "z_f": {"type": "unknown", "units": "m", "description": "Fine levels k dz_f.", "shape": ["lev_f"]},
+        "m_c2f": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Storage level (1-based) at or below each fine level (init_interpolation_indexes).",
+          "shape": ["lev_f"]
+        },
+        "w_c2f": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the storage level above in coarse_to_fine_linear (0 at the top).",
+          "shape": ["lev_f"]
+        },
+        "m_f2c": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Fine level (1-based) at or below each storage level.",
+          "shape": ["zlev"]
+        },
+        "w_f2c": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Weight of the fine level above in fine_to_coarse.",
+          "shape": ["zlev"]
+        },
+        "K": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Fine level (1-based) of the top of the ice, floor(H/dz_f) + 1 capped at the top (columnSystemCtx::init_column, ks + 1); 1 for an ice-free column.",
+          "shape": ["x", "y"]
+        },
+        "age_c2f": {
+          "type": "unknown",
+          "units": "s",
+          "description": "The storage age on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_nb_e": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the east neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_fe_now": {
+          "type": "unknown",
+          "units": "s",
+          "description": "The east neighbour's age on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_nb_w": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the west neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_fw_now": {
+          "type": "unknown",
+          "units": "s",
+          "description": "The west neighbour's age on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_nb_n": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the north neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_fn_now": {
+          "type": "unknown",
+          "units": "s",
+          "description": "The north neighbour's age on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_nb_s": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Age column of the south neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_fs_now": {
+          "type": "unknown",
+          "units": "s",
+          "description": "The south neighbour's age on this column's fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "u_f_now": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u3 on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "v_f_now": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v3 on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "w_f_now": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "w3 on the fine levels.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_f_bc": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Fine age at the start of the column step (source of energy_boundary): coarse_to_fine of age, 0 at the top ice level and above, at an upwelling base and in ice-free columns.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "base_up": {
+          "type": "unknown",
+          "units": "1",
+          "default": 0.0,
+          "description": "1 where the ice moves up at the base (w > 0 on the first fine level) at the start of the step, set by energy_boundary: the base is then a Dirichlet row (age 0). Stored: a state without tendency that only a map changes.",
+          "shape": ["x", "y"]
+        },
+        "base_up_now": {
+          "type": "unknown",
+          "units": "1",
+          "description": "1 where w > 0 at the base now.",
+          "shape": ["x", "y"]
+        },
+        "solved": {
+          "type": "unknown",
+          "units": "1",
+          "description": "1 on the fine rows AgeColumnSystem solves for: below the top ice level of an ice-covered column, without an upwelling base.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "vertical": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Vertical advection -w d(age)/dz, first-order upwind (implicit in AgeColumnSystem::solve); at the base, where w <= 0, from the level above.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "horizontal": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Horizontal advection -(u d(age)/dx + v d(age)/dy), first-order upwind from the stored neighbour profiles (explicit, old time).",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "aging": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Ice ages one second per second on the rows solved.",
+          "shape": ["x", "y", "lev_f"]
+        },
+        "age_post_c": {
+          "type": "unknown",
+          "units": "s",
+          "description": "age_f on the storage levels (fine_to_coarse).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "age_new": {
+          "type": "unknown",
+          "units": "s",
+          "description": "The step's storage age (source of age_post): fine_to_coarse of age_f, 0 in ice-free columns (AgeModel::update).",
+          "shape": ["x", "y", "zlev"]
+        }
+      },
+      "equations": [
+        {"lhs": {"op": "D", "args": ["age"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["age_fe"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["age_fw"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["age_fn"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["age_fs"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["u_f"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["v_f"], "wrt": "t"}, "rhs": 0.0},
+        {"lhs": {"op": "D", "args": ["w_f"], "wrt": "t"}, "rhs": 0.0},
+        {
+          "lhs": "z",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": ["k", "NZ"]},
+                "Lz",
+                {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "z_f",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "lev_f"}},
+            "expr": {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz_f"]}
+          }
+        },
+        {
+          "lhs": "m_c2f",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "<=", "args": [{"op": "index", "args": ["z_f", "k"]}, {"op": "index", "args": ["z", 1]}]},
+                1.0,
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["z_f", "k"]}, {"op": "index", "args": ["z", "NZ"]}]},
+                    "NZ",
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"l": {"from": "zlev"}},
+                      "expr": {
+                        "op": "ifelse",
+                        "args": [
+                          {"op": "<", "args": [{"op": "index", "args": ["z", "l"]}, {"op": "index", "args": ["z_f", "k"]}]},
+                          1.0,
+                          0.0
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "w_c2f",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["m_c2f", "k"]}, "NZ"]},
+                0.0,
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z_f", "k"]},
+                        {"op": "index", "args": ["z", {"op": "index", "args": ["m_c2f", "k"]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "index",
+                          "args": [
+                            "z",
+                            {"op": "min", "args": [{"op": "+", "args": [{"op": "index", "args": ["m_c2f", "k"]}, 1]}, "NZ"]}
+                          ]
+                        },
+                        {"op": "index", "args": ["z", {"op": "index", "args": ["m_c2f", "k"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "m_f2c",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["l"],
+            "ranges": {"l": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "<=", "args": [{"op": "index", "args": ["z", "l"]}, {"op": "index", "args": ["z_f", 1]}]},
+                1.0,
+                {
+                  "op": "ifelse",
+                  "args": [
+                    {"op": ">=", "args": [{"op": "index", "args": ["z", "l"]}, {"op": "index", "args": ["z_f", "NZF"]}]},
+                    "NZF",
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"q": {"from": "lev_f"}},
+                      "expr": {
+                        "op": "ifelse",
+                        "args": [
+                          {"op": "<", "args": [{"op": "index", "args": ["z_f", "q"]}, {"op": "index", "args": ["z", "l"]}]},
+                          1.0,
+                          0.0
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "w_f2c",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["l"],
+            "ranges": {"l": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": ">=", "args": [{"op": "index", "args": ["m_f2c", "l"]}, "NZF"]},
+                0.0,
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["z", "l"]},
+                        {"op": "index", "args": ["z_f", {"op": "index", "args": ["m_f2c", "l"]}]}
+                      ]
+                    },
+                    {
+                      "op": "-",
+                      "args": [
+                        {
+                          "op": "index",
+                          "args": [
+                            "z_f",
+                            {"op": "min", "args": [{"op": "+", "args": [{"op": "index", "args": ["m_f2c", "l"]}, 1]}, "NZF"]}
+                          ]
+                        },
+                        {"op": "index", "args": ["z_f", {"op": "index", "args": ["m_f2c", "l"]}]}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "K",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "min",
+              "args": [
+                "NZF",
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [2, "NZF"]},
+                      "expr": {
+                        "op": "ifelse",
+                        "args": [
+                          {
+                            "op": "<=",
+                            "args": [{"op": "index", "args": ["z_f", "k"]}, {"op": "index", "args": ["H", "i", "j"]}]
+                          },
+                          1.0,
+                          0.0
+                        ]
+                      }
+                    },
+                    1.0
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {"lhs": "age_c2f", "rhs": {"op": "coarse_to_fine", "args": ["age", "K"]}},
+        {"lhs": "age_nb_e", "rhs": {"op": "east3", "args": ["age"]}},
+        {"lhs": "age_fe_now", "rhs": {"op": "coarse_to_fine", "args": ["age_nb_e", "K"]}},
+        {"lhs": "age_nb_w", "rhs": {"op": "west3", "args": ["age"]}},
+        {"lhs": "age_fw_now", "rhs": {"op": "coarse_to_fine", "args": ["age_nb_w", "K"]}},
+        {"lhs": "age_nb_n", "rhs": {"op": "north3", "args": ["age"]}},
+        {"lhs": "age_fn_now", "rhs": {"op": "coarse_to_fine", "args": ["age_nb_n", "K"]}},
+        {"lhs": "age_nb_s", "rhs": {"op": "south3", "args": ["age"]}},
+        {"lhs": "age_fs_now", "rhs": {"op": "coarse_to_fine", "args": ["age_nb_s", "K"]}},
+        {"lhs": "u_f_now", "rhs": {"op": "coarse_to_fine", "args": ["u3", "K"]}},
+        {"lhs": "v_f_now", "rhs": {"op": "coarse_to_fine", "args": ["v3", "K"]}},
+        {"lhs": "w_f_now", "rhs": {"op": "coarse_to_fine", "args": ["w3", "K"]}},
+        {
+          "lhs": "age_f_bc",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["K", "i", "j"]}, 1.0]},
+                    {"op": ">=", "args": ["k", {"op": "index", "args": ["K", "i", "j"]}]},
+                    {
+                      "op": "and",
+                      "args": [
+                        {"op": "==", "args": ["k", 1]},
+                        {"op": ">", "args": [{"op": "index", "args": ["w_f_now", "i", "j", 1]}, 0.0]}
+                      ]
+                    }
+                  ]
+                },
+                0.0,
+                {"op": "index", "args": ["age_c2f", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {"lhs": {"op": "D", "args": ["base_up"], "wrt": "t"}, "rhs": 0.0},
+        {
+          "lhs": "base_up_now",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [{"op": ">", "args": [{"op": "index", "args": ["w_f_now", "i", "j", 1]}, 0.0]}, 1.0, 0.0]
+            }
+          }
+        },
+        {
+          "lhs": "solved",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "<", "args": ["k", {"op": "index", "args": ["K", "i", "j"]}]},
+                    {"op": ">", "args": [{"op": "index", "args": ["K", "i", "j"]}, 1.0]},
+                    {
+                      "op": "or",
+                      "args": [
+                        {"op": ">", "args": ["k", 1]},
+                        {"op": "==", "args": [{"op": "index", "args": ["base_up", "i", "j"]}, 0.0]}
+                      ]
+                    }
+                  ]
+                },
+                1.0,
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "vertical",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["solved", "i", "j", "k"]}, 1.0]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "ifelse",
+                      "args": [
+                        {
+                          "op": "or",
+                          "args": [
+                            {"op": "==", "args": ["k", 1]},
+                            {"op": "<", "args": [{"op": "index", "args": ["w_f", "i", "j", "k"]}, 0.0]}
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["w_f", "i", "j", "k"]},
+                            {
+                              "op": "/",
+                              "args": [
+                                {
+                                  "op": "-",
+                                  "args": [
+                                    {"op": "index", "args": ["age_f", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                    {"op": "index", "args": ["age_f", "i", "j", "k"]}
+                                  ]
+                                },
+                                "dz_f"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "op": "*",
+                          "args": [
+                            {"op": "index", "args": ["w_f", "i", "j", "k"]},
+                            {
+                              "op": "/",
+                              "args": [
+                                {
+                                  "op": "-",
+                                  "args": [
+                                    {"op": "index", "args": ["age_f", "i", "j", "k"]},
+                                    {"op": "index", "args": ["age_f", "i", "j", {"op": "-", "args": ["k", 1]}]}
+                                  ]
+                                },
+                                "dz_f"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "horizontal",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["solved", "i", "j", "k"]}, 1.0]},
+                {
+                  "op": "-",
+                  "args": [
+                    {
+                      "op": "age_horizontal_advection",
+                      "args": [
+                        {"op": "index", "args": ["age_f", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_fw", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_fe", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_fs", "i", "j", "k"]},
+                        {"op": "index", "args": ["age_fn", "i", "j", "k"]},
+                        {"op": "index", "args": ["u_f", "i", "j", "k"]},
+                        {"op": "index", "args": ["v_f", "i", "j", "k"]}
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "aging",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "lev_f"}},
+            "expr": {"op": "index", "args": ["solved", "i", "j", "k"]}
+          }
+        },
+        {
+          "_comment": "Age transport on the fine levels: the column term (implicit) and the horizontal advection and aging terms (explicit).",
+          "lhs": {"op": "D", "args": ["age_f"], "wrt": "t"},
+          "rhs": {"op": "+", "args": ["vertical", "horizontal", "aging"]}
+        },
+        {"lhs": "age_post_c", "rhs": {"op": "fine_to_coarse", "args": ["age_f"]}},
+        {
+          "lhs": "age_new",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "==", "args": [{"op": "index", "args": ["K", "i", "j"]}, 1.0]},
+                0.0,
+                {"op": "index", "args": ["age_post_c", "i", "j", "k"]}
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

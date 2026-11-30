@@ -1,10 +1,10 @@
 {
-  "esm": "1.0.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "bed_templates",
     "description": "Expression-template library for the PISM bed-deformation component (stage 2 of the eqice project). Carries the pointwise laws of the bed boundary: the ice-equivalent load transmitted to the bed (ice_load = H, ocean_load = (rho_sea_water/rho_ice)*max(sea_level - bed, 0), the load of floating ice excluded: load = ice_load if ice_load > ocean_load else 0 -- the C++ compute_load), the isostatic compensation factor f = rho_ice/rho_mantle, and the instantaneous PointwiseIsostasy update topg_out = bed_in - f*(load - load_last) with load_last <- load (no relaxation time: a load change is fully compensated in the single update that follows it; the exponential viscous relaxation belongs to the Lingle-Clark model, deferred). Free names in template bodies resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/earth/BedDef.cc compute_load/accumulate_load, PointwiseIsostasy.cc update_impl)."
   },
-  "expression_templates": {
+  "operators": {
     "isostatic_compensation_factor": {
       "description": "Isostatic compensation factor f = rho_ice/rho_mantle (PointwiseIsostasy::update_impl; bed_deformation.mantle_density / constants.ice.density).",
       "params": ["rho_ice", "rho_mantle"],
