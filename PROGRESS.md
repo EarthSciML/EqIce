@@ -1284,3 +1284,7 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
   matches a numpy replica of PISM's scheme on the storage grid; the storage grid itself differs from PISM's
   62-level fine grid by up to 1.3e3 J/kg just below the surface (42 J/kg deeper) on step 1, and age likewise
   near the surface; hydrology: W_till bit-exact, W to 1.1e-5.
+- **Test F at full size, per stage:** Slurm job 12850436 (secondary, qos normal; `EQICE_TESTF_MODE=stages`,
+  `EQICE_TESTF_INJECT=1`), eqice 667a452, EarthSciIntegrator m4b-eqice-planner b9dc46a; output under
+  /scratch/ctessum/eqice-testf/runs/. SSA and hydrology results are provisional (the PISM norm, nuH
+  under-relaxation and the subcycle resolution key are not in the integrator yet); the chained run waits.
