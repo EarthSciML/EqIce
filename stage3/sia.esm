@@ -574,6 +574,28 @@
           "units": "W/m^3",
           "description": "Volumetric strain heating 2 e^(-1/n) B(E, p) D2^((1/n + 1)/2) inside the ice (z <= H), 0 above, with the SSA flow law's hardness (StressBalance::compute_volumetric_strain_heating).",
           "shape": ["x", "y", "zlev"]
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (365 days); seeds the step limits as PISM does."
+        },
+        "adaptive_ratio": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.12,
+          "description": "Safety factor of the diffusivity step limit (time_stepping.adaptive_ratio)."
+        },
+        "cfl_3d": {
+          "type": "unknown",
+          "units": "s",
+          "description": "3-D CFL step limit of energy and age from this step's velocity (max_timestep_cfl_3d): the least 1/(|u|/dx + |v|/dy) over the levels inside the ice of icy cells, at most max_dt."
+        },
+        "diffusivity": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Step limit of the explicit SIA mass continuity from this step's largest diffusivity (max_timestep_diffusivity), or max_dt without diffusion."
         }
       },
       "equations": [
@@ -2196,6 +2218,96 @@
                 0.0
               ]
             }
+          }
+        },
+        {
+          "lhs": "cfl_3d",
+          "rhs": {
+            "op": "min",
+            "args": [
+              "max_dt",
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": [],
+                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+                "expr": {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                        },
+                        {
+                          "op": "<=",
+                          "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["H", "i", "j"]}]
+                        },
+                        {
+                          "op": ">",
+                          "args": [
+                            {
+                              "op": "+",
+                              "args": [
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u3", "i", "j", "k"]}]}, "dx"]},
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v3", "i", "j", "k"]}]}, "dy"]}
+                              ]
+                            },
+                            2.2250738585072014e-308
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "+",
+                          "args": [
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u3", "i", "j", "k"]}]}, "dx"]},
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v3", "i", "j", "k"]}]}, "dy"]}
+                          ]
+                        }
+                      ]
+                    },
+                    "max_dt"
+                  ]
+                },
+                "reduce": "min"
+              }
+            ]
+          }
+        },
+        {
+          "lhs": "diffusivity",
+          "rhs": {
+            "op": "ifelse",
+            "args": [
+              {"op": ">", "args": ["D_max", 0.0]},
+              {
+                "op": "/",
+                "args": [
+                  {"op": "*", "args": ["adaptive_ratio", 2.0]},
+                  {
+                    "op": "*",
+                    "args": [
+                      "D_max",
+                      {
+                        "op": "+",
+                        "args": [
+                          {"op": "/", "args": [1.0, {"op": "*", "args": ["dx", "dx"]}]},
+                          {"op": "/", "args": [1.0, {"op": "*", "args": ["dy", "dy"]}]}
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "max_dt"
+            ]
           }
         }
       ]

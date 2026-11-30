@@ -1,6 +1,6 @@
 {
   "esm_integrator": "0.1.0",
-  "description": "PISM v2.3.2's IceModel::step on Test F (31 x 31 x 61), 5 steps of 1 year, as EarthSciIntegrator runs it (architecture section 4.4). Each step: combine the basal melt rate; solve the SSA (Picard with nuH and the basal drag frozen as PISM lags both; PISM's test on the relative change of nuH, with PISM's norm: the 2-norm over the two faces of each face's 1-norm; GMRES with ILU(0)); store the stress-balance fields; update the yield stress; interpolate enthalpy and age to PISM's fine column levels, set their boundary rows, and store the coefficients PISM takes from the old enthalpy; one linearized IMEX Euler step of energy and age on the fine levels (column terms implicit, horizontal advection and sources explicit at the old state), which is PISM's semi-implicit column solve; drain the enthalpy, compute the basal melt and interpolate back to the storage levels; the flow step (a ForwardEuler step over the whole step reproduces GeometryEvolution's increment exactly); enforce consistency; front retreat (float kill, thickness calving); the source step; enforce consistency; the routing hydrology in substeps under its own limits, with enforce_bounds after each; accumulate the bed load; every 365 days update the bed. To switch to when EarthSciIntegrator has them (QUESTIONS.md Q8, Q9): the nuH under-relaxation recovery, and step limits evaluated after the node ssa_solve.",
+  "description": "PISM v2.3.2's IceModel::step on Test F (31 x 31 x 61), 5 steps of 1 year, as EarthSciIntegrator runs it (architecture section 4.4). Each step: solve the SSA (Picard with nuH and the basal drag frozen as PISM lags both; PISM's test on the relative change of nuH, with PISM's norm: the 2-norm over the two faces of each face's 1-norm; GMRES with ILU(0)); combine the basal melt rate (the solve does not read it, so it can follow the solve); store the stress-balance fields; update the yield stress; interpolate enthalpy and age to PISM's fine column levels, set their boundary rows, and store the coefficients PISM takes from the old enthalpy; one linearized IMEX Euler step of energy and age on the fine levels (column terms implicit, horizontal advection and sources explicit at the old state), which is PISM's semi-implicit column solve; drain the enthalpy, compute the basal melt and interpolate back to the storage levels; the flow step (a ForwardEuler step over the whole step reproduces GeometryEvolution's increment exactly); enforce consistency; front retreat (float kill, thickness calving); the source step; enforce consistency; the routing hydrology in substeps under its own limits, with enforce_bounds after each; accumulate the bed load; every 365 days update the bed. To switch to when EarthSciIntegrator has them (QUESTIONS.md Q8, Q9): the nuH under-relaxation recovery,. The step size is chosen after the SSA solve, from this step's velocities and SIA diffusivity, as IceModel::max_timestep does.",
   "model": "eqice.esm",
   "axes": {
     "horizontal": [
@@ -80,7 +80,6 @@
         "sb.v_adv": "ssa.v_pp",
         "sb.q_x": "sia.q_x",
         "sb.q_y": "sia.q_y",
-        "sb.D_max": "sia.D_max",
         "sb.F_b": "ssa.F_b",
         "sb.u3": "sia.u3",
         "sb.v3": "sia.v3",
@@ -178,9 +177,6 @@
   "schedule": {
     "sequence": [
       {
-        "map": "basal_melt"
-      },
-      {
         "id": "ssa_solve",
         "solve": "ssa",
         "unknowns": [
@@ -219,6 +215,9 @@
           }
         },
         "warm_start": "previous"
+      },
+      {
+        "map": "basal_melt"
       },
       {
         "map": "stress_balance"
@@ -307,13 +306,14 @@
   },
   "step": {
     "limits": [
-      "sb.cfl_2d",
-      "sb.cfl_3d",
-      "geometry.diffusivity",
+      "ssa.cfl_2d",
+      "sia.cfl_3d",
+      "sia.diffusivity",
       {
         "max": "365 day"
       }
     ],
+    "after": "ssa_solve",
     "resolution": "1 s"
   }
 }

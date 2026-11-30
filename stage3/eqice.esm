@@ -385,13 +385,6 @@
     },
     {
       "type": "variable_map",
-      "from": "sb.D_max",
-      "to": "geometry.D_max",
-      "transform": "param_to_var",
-      "description": "Stress-balance field stored after the solve, read by the flow step."
-    },
-    {
-      "type": "variable_map",
       "from": "sb.u3",
       "to": "energy.u3",
       "transform": "param_to_var",

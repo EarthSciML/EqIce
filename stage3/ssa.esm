@@ -558,6 +558,17 @@
           "units": "W/m^2",
           "description": "Basal frictional heating C (u_pp^2 + v_pp^2) with the plastic drag C = tauc/sqrt(eps_drag^2 + |u_pp|^2), 0 on ice-free ocean (ShallowStressBalance::compute_basal_frictional_heating).",
           "shape": ["x", "y"]
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (time_stepping.maximum_time_step, 365 days); seeds the step limit as PISM does."
+        },
+        "cfl_2d": {
+          "type": "unknown",
+          "units": "s",
+          "description": "2-D CFL step limit of the advective flux from this step's SSA velocity (max_timestep_cfl_2d): the least 1/(|u|/dx + |v|/dy) over icy cells of the geometry's cell type, at most max_dt. The run config evaluates it after the solve, as PISM does."
         }
       },
       "equations": [
@@ -1917,6 +1928,63 @@
                 {"op": "index", "args": ["v_pp", "i", "j"]}
               ]
             }
+          }
+        },
+        {
+          "lhs": "cfl_2d",
+          "rhs": {
+            "op": "min",
+            "args": [
+              "max_dt",
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": [],
+                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                "expr": {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom", "i", "j"]}]}, 1.0]
+                        },
+                        {
+                          "op": ">",
+                          "args": [
+                            {
+                              "op": "+",
+                              "args": [
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u_pp", "i", "j"]}]}, "dx"]},
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v_pp", "i", "j"]}]}, "dy"]}
+                              ]
+                            },
+                            2.2250738585072014e-308
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "+",
+                          "args": [
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u_pp", "i", "j"]}]}, "dx"]},
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v_pp", "i", "j"]}]}, "dy"]}
+                          ]
+                        }
+                      ]
+                    },
+                    "max_dt"
+                  ]
+                },
+                "reduce": "min"
+              }
+            ]
           }
         }
       ]

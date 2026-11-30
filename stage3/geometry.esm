@@ -2,7 +2,7 @@
   "esm": "2.6.0",
   "metadata": {
     "name": "geometry",
-    "description": "PISM's geometry and mass transport (stage 3 of the eqice project): the ice thickness H with the flow step of GeometryEvolution (mask-limited diffusive SIA and upwind advective face fluxes, the positivity-preserving flux limiter, the flux divergence, ensure_nonnegativity) written as the legacy increment dH_flow/dt that a ForwardEuler leaf with the step bound to dt applies exactly; the cell type and surface elevation as observeds of H, the bed and sea level; the enforce_consistency map (Geometry::ensure_consistency); and the SIA diffusivity step limit. The stress-balance fields it reads are the ones stored at the start of the step. Neighbours are PISM's periodic DMDA ghosts. Part-grid (ice-free ocean cells next to ice filling through Href) is not modelled yet. Reference implementation: PISM v2.3.2 (stage1/pism/src/geometry/GeometryEvolution.cc, flux_limiter.cc, Geometry.cc; icemodel/IceModel.cc enforce_consistency_of_geometry; stressbalance/timestepping.cc).",
+    "description": "PISM's geometry and mass transport (stage 3 of the eqice project): the ice thickness H with the flow step of GeometryEvolution (mask-limited diffusive SIA and upwind advective face fluxes, the positivity-preserving flux limiter, the flux divergence, ensure_nonnegativity) written as the legacy increment dH_flow/dt that a ForwardEuler leaf with the step bound to dt applies exactly; the cell type and surface elevation as observeds of H, the bed and sea level; the enforce_consistency map (Geometry::ensure_consistency);. The stress-balance fields it reads are the ones stored at the start of the step. Neighbours are PISM's periodic DMDA ghosts. Part-grid (ice-free ocean cells next to ice filling through Href) is not modelled yet. Reference implementation: PISM v2.3.2 (stage1/pism/src/geometry/GeometryEvolution.cc, flux_limiter.cc, Geometry.cc; icemodel/IceModel.cc enforce_consistency_of_geometry; stressbalance/timestepping.cc).",
     "license": "GPL-3.0-or-later",
     "tags": ["eqice:stage3", "pism:geometry", "grid:cartesian_uniform_2d"]
   },
@@ -79,12 +79,6 @@
           "default": 0.0,
           "description": "Diffusive SIA flux through the north face (from sb.q_y).",
           "shape": ["x", "y"]
-        },
-        "D_max": {
-          "type": "parameter",
-          "units": "m^2/s",
-          "default": 0.0,
-          "description": "Largest SIA diffusivity of the step (from sb.D_max)."
         },
         "dx": {
           "type": "parameter",
@@ -282,11 +276,6 @@
           "units": "m",
           "description": "Href after Geometry::ensure_consistency (0 where it was folded into H).",
           "shape": ["x", "y"]
-        },
-        "diffusivity": {
-          "type": "unknown",
-          "units": "s",
-          "description": "Step limit of the explicit SIA mass continuity (max_timestep_diffusivity): adaptive_ratio 2 / (D_max (1/dx^2 + 1/dy^2)), or max_dt where there is no diffusion."
         }
       },
       "equations": [
@@ -700,35 +689,6 @@
                 {"op": "index", "args": ["Href", "i", "j"]}
               ]
             }
-          }
-        },
-        {
-          "lhs": "diffusivity",
-          "rhs": {
-            "op": "ifelse",
-            "args": [
-              {"op": ">", "args": ["D_max", 0.0]},
-              {
-                "op": "/",
-                "args": [
-                  {"op": "*", "args": ["adaptive_ratio", 2.0]},
-                  {
-                    "op": "*",
-                    "args": [
-                      "D_max",
-                      {
-                        "op": "+",
-                        "args": [
-                          {"op": "/", "args": [1.0, {"op": "*", "args": ["dx", "dx"]}]},
-                          {"op": "/", "args": [1.0, {"op": "*", "args": ["dy", "dy"]}]}
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              "max_dt"
-            ]
           }
         }
       ]
