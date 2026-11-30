@@ -1,10 +1,10 @@
 {
-  "esm": "1.1.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "sia_templates",
     "description": "Expression-template library for the PISM shallow-ice-approximation (SIA) stress-balance component (stage 2 of the eqice project). Carries the SIA diffusivity chain: hydrostatic pressure p(depth), effective stress sigma = alpha*p, the Paterson-Budd cold ('arr') flow-law strain factor A*exp(-Q/(R*T))*sigma^(n-1) with the standard-enthalpy-converter temperature T(E,p), the delta integrand e*theta*2*p*flow, and the trapezoid-rule step used for the vertical integrals I(z) and D. Free names in template bodies (constants and parameters such as rho_ice, g, alpha, A_cold, ...) resolve against the importing model's declared parameters (esm-spec §9.6.1); templates referencing other templates (flow_power_law, arrhenius_softness, enthalpy_to_temperature) require the importing model to also import ./ice_rheology_templates.esm. Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/sia/SIAFD.cc)."
   },
-  "expression_templates": {
+  "operators": {
     "sia_pressure": {
       "description": "Hydrostatic ice pressure p = rho_ice * g * depth below the ice surface (SIAFD::compute_diffusivity).",
       "params": ["depth"],

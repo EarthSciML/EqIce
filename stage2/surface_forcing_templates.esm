@@ -1,10 +1,10 @@
 {
-  "esm": "1.0.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "surface_forcing_templates",
     "description": "Expression-template library for the PISM atmosphere / ocean / surface forcing components (stage 2 of the eqice project). Carries the Martin et al. (2011) mean-annual air temperature (shared by the PIK atmosphere air_temperature and the PIK surface temperature), the YearlyCycle cosine temperature cycle, the driver's prescribed precipitation field and surface SMB ablation blob (the Stage-1 driver wiring, not PISM physics: atmosphere::PIK and surface::PIK hold their fields constant, reading them from files in real runs), the PIK ocean kernels (pressure melting point shelf_base_temperature, the Beckmann-Goosse shelf_base_elevation / freezing temperature / ocean heat flux / mass flux chain, and the average_water_column_pressure integral at a margin), the constant-ocean mass flux, and the PIK surface SMB partition (dummy_accumulation/dummy_melt/dummy_runoff). Free names in template bodies (T0, beta_CC, rho_i, rho_w, g, salinity, melt_factor, c_p_ocean, gamma_T, L, precip_scale, abl_peak, melt_rate_m_per_s) resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/coupler/atmosphere/PIK.cc, YearlyCycle.cc, ocean/ConstantPIK.cc, ocean/Constant.cc, ocean/OceanModel.cc, util/pism_utilities.cc, surface/ConstantPIK.cc, SurfaceModel.cc)."
   },
-  "expression_templates": {
+  "operators": {
     "martin_mean_annual_temperature": {
       "description": "Martin et al. (2011) eq. (1) mean-annual near-surface air temperature T_ma = 273.15 + 30 - 0.0075*usurf - 0.68775*lat*(-1) K (linear in latitude and surface elevation; atmosphere::PIK::martin2011_mean_annual, also surface::PIK::update_impl).",
       "params": ["usurf_m", "lat_deg"],

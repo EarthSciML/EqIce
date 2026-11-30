@@ -1,5 +1,5 @@
 {
-  "esm": "1.1.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "ssa_templates",
     "description": "Expression-template library for the PISM shallow-shelf-approximation (SSA) stress-balance component (stage 2 of the eqice project): the flow-line membrane-divergence discretization, the face stiffness (4*nuH at a staggered face, nu from the face strain rate), and the surface-gradient rule with the SSAFD wall treatment. This file declares the flow-line geometry contract itself (metaparameter N = cell count, index sets x and face) rather than importing the cartesian_uniform_1d grid library, because the PISM SSAFD stencil evaluates the flux coefficient at the FACE from face quantities (strain rate, thickness) instead of averaging cell values -- see the rule description for the mapping to SSAFDBase.cc. Free names in template bodies (constants and parameters such as H, B, n, gamma_0, epsilon, dx, delta_p, ...) resolve against the importing model's declared parameters (esm-spec 9.6.1); templates referencing other templates (effective_viscosity) require the importing model to also import ./ice_rheology_templates.esm. Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/ssa/SSAFDBase.cc, SSAFD.cc)."
@@ -11,7 +11,7 @@
     "x": { "kind": "interval", "size": "N" },
     "face": { "kind": "interval", "size": "N" }
   },
-  "expression_templates": {
+  "operators": {
     "ssa_face_stiffness": {
       "description": "SSAFD face stiffness kf = 4*(nu*H_face + epsilon) at the face between two adjacent cells with velocities u_i, u_j and thicknesses H_i, H_j: nu = effective_viscosity(B, gamma_0 + u_x^2, n) with u_x = (u_j - u_i)/dx the face strain rate and gamma_0 the Schoof regularization (flow_law.Schoof_regularizing_velocity/length squared), H_face = (H_i + H_j)/2, and epsilon = stress_balance.ssa.epsilon the nuH regularization added to keep nuH bounded away from zero (SSAFDBase::compute_nuH_cfbc: nu*H + nuH_regularization; the factor 4 is the shallow-shelf x-momentum coefficient 4*nuH*u_x, see the divergence rule). The effective viscosity itself (0.5*B*(eps+gamma)^((1-n)/(2n))) is imported by reference from ice_rheology_templates.esm, so the importing model must import that library too (same contract as sia_templates.esm).",
       "params": ["u_i", "u_j", "H_i", "H_j"],
@@ -134,7 +134,7 @@
             "op": "*",
             "args": [
               "k",
-              { "op": "D", "args": ["u"], "wrt": "x" }
+              { "op": "partial", "args": ["u"], "wrt": "x" }
             ]
           }
         ],

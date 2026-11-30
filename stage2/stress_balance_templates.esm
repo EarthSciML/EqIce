@@ -1,10 +1,10 @@
 {
-  "esm": "1.1.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "stress_balance_templates",
     "description": "Expression-template library for the PISM stress-balance subassembly (stage 2 of the eqice project). Carries the shared StressBalance D-methods and their stencils: the Mask.hh iciness predicates and the mask-limited derivative weights (StressBalance::compute_vertical_velocity and compute_volumetric_strain_heating switch between centered differences in the interior and one-sided differences at ice margins), the one-sided/centered x- and y-derivative rules with the zero-scale guard of the C++ (D_x = 1/(dx*(east+west)), 0 when both weights vanish), the squared second invariant D2 of the strain-rate tensor under the shallow approximations (w_x = w_y = 0, w_z = -(u_x+v_y); StressBalance.cc D2()), the volumetric strain heating Sigma = 2*e^(-1/n)*B*D2^(0.5*(1/n+1)) with the ice hardness B = (A_cold*exp(-Q_cold/(R*T_pa)))^(-1/n) evaluated from the pressure-ADJUSTED temperature T_pa = T(E,p) + beta*p (PatersonBuddCold::softness_from_temp through FlowLaw::hardness_n -- note the C++ inconsistency, reported in the subassembly metadata: the SIA flow factor of SIAFD::flow_n uses the absolute temperature while this hardness uses T_pa), and the basal frictional heating F_b = C*(vx^2+vy^2) with the purely-plastic drag coefficient C = tauc/sqrt(eps^2+vx^2+vy^2) and the ice-free-ocean skip (ShallowStressBalance::compute_basal_frictional_heating). Templates referencing other templates (hardness_from_softness, arrhenius_softness, pressure_adjusted_temperature from ./ice_rheology_templates.esm; plastic_drag from ./basal_templates.esm) require the importing model to also import those libraries. Free names in template bodies (A_cold, Q_cold, R_ideal_gas, T_0, T_melting, beta_Clausius_Clapeyron, c_ice, n, ...) resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/StressBalance.cc, ShallowStressBalance.cc; stage1/pism/src/basalstrength/basal_resistance.cc)."
   },
-  "expression_templates": {
+  "operators": {
     "sb_icy": {
       "description": "Mask.hh iciness predicate: the cell is icy when its mask is grounded (2) or floating (3).",
       "params": ["m"],

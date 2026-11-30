@@ -1,5 +1,5 @@
 {
-  "esm": "1.1.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "energy_templates",
     "description": "Expression-template library for the PISM ice-energy component (stage 2 of the eqice project): the vertical diffusion D(K*D(E,z),z) with the BOMBPROOF column stencil of enthSystemCtx (the PISM implicit vertical solve for the enthalpy equation), the vertical advection with the BOMBPROOF upwind A-coefficients, the explicit horizontal advection with first-order upwinding, the cold/temperate thermal diffusivity switch (the R array of enthSystemCtx::assemble_R, K = k/(rho*c)), the coarse-to-fine and fine-to-coarse column interpolation of ColumnInterpolation.cc, and the Aschwanden-Bueler drainage-rate curve of DrainageCalculator.hh. This file declares the column-grid contract itself (metaparameters Mz = 61 storage levels and Mz_fine = 62 fine levels, index sets lev and lev_f) rather than importing a grid library, because the PISM enthalpy solve runs on the fine grid (dz_f = 4000/61 m) produced by ColumnInterpolation::init_fine_grid while all dumped inputs/outputs live on the storage grid (dz_s = 4000/60 m). The diffusion rule body is a single faq over lev_f with a runtime ifelse chain (i == 1 basal / 2 <= i <= ks interior / else 0) instead of a makearray with regions, because makearray regions are load-time and cannot depend on the runtime parameter ks; likewise the advection and interpolation templates use faq chains. Free names in template bodies (constants and parameters such as rho_ice, c_ice, k_ice, ratio, dz, G, lambda, ks, dx, OM1, DR3, and the interpolation maps m_c2f, incr_c2f, m_f2c, incr_f2c) resolve against the importing model's declared parameters (esm-spec 9.6.1); templates referencing other templates (energy_thermal_diffusivity, energy_drainage_rate) require the importing model to also import ./ice_rheology_templates.esm for the enthalpy-converter free names (T_melting, beta_Clausius_Clapeyron, L_0, c_water, T_0). Reference implementation: PISM v2.3.2 (stage1/pism/src/energy/enthSystem.cc, EnthalpyModel.cc, DrainageCalculator.hh; stage1/pism/src/util/ColumnInterpolation.cc)."
@@ -12,7 +12,7 @@
     "lev": { "kind": "interval", "size": "Mz" },
     "lev_f": { "kind": "interval", "size": "Mz_fine" }
   },
-  "expression_templates": {
+  "operators": {
     "energy_thermal_diffusivity": {
       "description": "Effective thermal diffusivity of the enthalpy equation: K = k_ice/(rho_ice*c_ice) for cold ice (E < E_s) and ratio*k_ice/(rho_ice*c_ice) for temperate ice (E >= E_s), where ratio = energy.enthalpy.temperate_ice_thermal_conductivity_ratio and E_s = E_s(p) is the cold-temperate transition enthalpy (enthSystemCtx::assemble_R: m_R[k] = R_cold/R_temp with R = K*dt/dz^2; the R array switches at the CTS). Units m^2/s.",
       "params": ["E", "E_s"],
@@ -43,7 +43,7 @@
             "op": "*",
             "args": [
               "K",
-              { "op": "D", "args": ["E_f"], "wrt": "z" }
+              { "op": "partial", "args": ["E_f"], "wrt": "z" }
             ]
           }
         ],

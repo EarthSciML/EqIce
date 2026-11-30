@@ -1,10 +1,10 @@
 {
-  "esm": "1.0.0",
+  "esm": "2.6.0",
   "metadata": {
     "name": "calving_templates",
     "description": "Expression-template library for the PISM calving and frontal-melt components (stage 2 of the eqice project). Carries the pointwise rate laws (EigenCalving rate = K * eigen1 * (eigen2 - 0) with the compressive/extensive branch; the von Mises effective tensile strain rate e_s = sqrt(0.5*(max(0,eigen1)^2 + max(0,eigen2)^2)) and sigma_tilde = sqrt(3)*B*e_s^(1/n); the Hayhurst rate B_tilde*(1e-6)^r/yr * (1 - omega^2.8) * (sigma_0 - sigma_threshold)^r * H_eff with the floating-shelf thickness adjustment H_eff = water_depth + (1 - rho_i/rho_w)*H and the sigma_0 tensile-stress approximation), the principal-strain-rate invariants eigen1 = A + q, eigen2 = A - q with A = 0.5*(u_x + v_y), q = sqrt((0.5*(u_x - v_y))^2 + (0.5*(v_x + u_y))^2) (the closed-form reduction of stressbalance::compute_2D_principal_strain_rates; the finite-difference gradients with the one-sided margin handling are part of the deferred subassembly coupling), the flotation criterion (h_f = (sea_level - bed) * rho_w/rho_i; the is_floating test H < h_f used by the frontal-melt retreat-rate H_submerged and documented for FloatKill), and the two FrontalMeltPhysics kernels q_m = (A*h*q_sg^alpha + B)*TF^beta (undercutting with the h/q_sg/TF nonnegativity clamps, ISMIP6 without). The PISM unit conversions enter as free names resolved by the importing model: seconds_per_year = 31556925.9747 s (the udunits tropical year, 365.242198781 days -- recovered from the stage-1 dump rate_m_yr/rate_m_s ratios) and seconds_per_day = 86400 s. Free names in template bodies (rho_i, rho_w, g, sigma_threshold, B_tilde, K, hardness_avg, glen_n, A, B, alpha, beta, seconds_per_year) resolve against the importing model's declared parameters (esm-spec 9.6.1). Reference implementation: PISM v2.3.2 (stage1/pism/src/frontretreat/calving/{EigenCalving,vonMisesCalving,HayhurstCalving}.cc, stage1/pism/src/stressbalance/StressBalance.cc compute_2D_principal_strain_rates, stage1/pism/src/coupler/frontalmelt/{FrontalMeltPhysics,FrontalMelt}.cc)."
   },
-  "expression_templates": {
+  "operators": {
     "strain_rate_mean": {
       "description": "Mean strain rate A = 0.5*(u_x + v_y), the half-trace of the 2-D strain-rate tensor (StressBalance.cc compute_2D_principal_strain_rates).",
       "params": ["u_x", "v_y"],
