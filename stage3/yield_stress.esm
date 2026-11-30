@@ -24,10 +24,10 @@
       ],
       "variables": {
         "tauc": {
-          "type": "parameter",
+          "type": "unknown",
           "units": "Pa",
           "default": 0.0,
-          "description": "Basal yield stress: stored, set by the yield_stress map once per step (MohrCoulombYieldStress::update).",
+          "description": "Basal yield stress: a stored field (no tendency) that the yield_stress map sets once per step (MohrCoulombYieldStress::update); a state so that its initial value can come from data (ic).",
           "shape": ["x", "y"]
         },
         "H": {
@@ -122,6 +122,11 @@
         }
       },
       "equations": [
+        {
+          "_comment": "Stored: only the yield_stress map changes it.",
+          "lhs": {"op": "D", "args": ["tauc"], "wrt": "t"},
+          "rhs": 0.0
+        },
         {
           "lhs": "P_overburden",
           "rhs": {
