@@ -30,7 +30,7 @@ DT = 31536000.0
 
 COMPONENTS = {"ssa": ("ssa.esm", "SSA"), "sia": ("sia.esm", "SIA"), "geometry": ("geometry.esm", "Geometry"),
               "sources": ("mass_sources.esm", "MassSources"), "energy": ("energy.esm", "Enthalpy"), "age": ("age.esm", "Age"),
-              "hydrology": ("hydrology.esm", "Routing")}
+              "hydrology": ("hydrology.esm", "Routing"), "bed": ("bed.esm", "PointwiseIsostasy")}
 
 
 def vm(a, b):
@@ -73,6 +73,15 @@ STAGES = {
         "schedule": {"subcycle": {"sequence": [{"leaf": "hydrology", "alg": "ForwardEuler", "dt": "step"}, {"map": "hydrology_clip"}]},
                      "limits": ["hydrology.cfl", "hydrology.diffusive", {"max": "365 day"}]},
         "border": 4,
+    },
+    "bed": {
+        "mounts": ["bed"],
+        "couplings": [],
+        "inputs": dump_map.BED_INPUTS, "outputs": dump_map.BED_OUTPUTS,
+        "operators": "from_run_config:bed_load,bed_deformation",
+        "schedule": {"sequence": [{"leaf": "bed_load", "alg": "ForwardEuler", "dt": "step"},
+                                  {"every": {"map": "bed_deformation"}, "period": "365 day"}]},
+        "border": 0,
     },
     "ssa": {
         "mounts": ["ssa"],

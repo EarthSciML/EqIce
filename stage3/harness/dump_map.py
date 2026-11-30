@@ -79,3 +79,14 @@ HYDROLOGY_OUTPUTS = {
     "hydrology.W": (cs("hydrology"), "W_out"),
     "hydrology.W_till": (cs("hydrology"), "W_till_out"),
 }
+
+# Inputs of the bed update of step n (the load accumulated over the 1-year interval from the step's H_out)
+BED_INPUTS = {
+    "bed.topg": (cs("bed"), "topg_in"),
+    "bed.load_last": (cs("bed"), "load_last"),
+    "bed.H": (cs("geometry"), "H_out"),
+}
+BED_OUTPUTS = {
+    "bed.topg": (cs("bed"), "topg_out"),
+    "bed.load_last": (cs("bed"), "load"),
+}

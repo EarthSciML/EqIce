@@ -38,7 +38,9 @@ TOL = {
     "bed.topg": 1e-9, "yield_stress.tauc": 1e-12,
 }
 
-STAGES = ["ssa", "sia_flow", "source", "energy_age", "hydrology"]
+STAGES = ["ssa", "sia_flow", "source", "energy_age", "hydrology", "bed"]
+# the stages that need no solve node and no adaptive subcycle (runnable with EarthSciIntegrator b9dc46a)
+READY = ["sia_flow", "source", "energy_age", "bed"]
 
 
 def full_window(N):
@@ -46,11 +48,11 @@ def full_window(N):
     return i0, i0
 
 
-def run_stages(out, N):
+def run_stages(out, N, names=None):
     i0, j0 = full_window(N)
     results = {}
     for n in STEPS:
-        for name in STAGES:
+        for name in names or STAGES:
             d = os.path.join(out, f"stage_{name}_step{n}")
             t0 = time.time()
             border = 0 if N == 31 else None
@@ -94,6 +96,40 @@ def parse(text, N):
             a = np.array([float(x) for x in m.group(2).split(",")])
             got[m.group(1)] = a.reshape((N, N) if a.size == N * N else (N, N, a.size // (N * N)), order="F")
     return got
+
+
+def check_calving(out, N):
+    """front_retreat's source (float kill, thickness calving) evaluated with the EarthSciAST CLI on the C++
+    thickness after the flow step, against the thickness after front retreat (geometry/columns.csv)."""
+    from ssa_residual import ESM, read_csv
+    i0, j0 = full_window(N)
+    res = {}
+    for n in STEPS:
+        g = dumps.read_columns("geometry", n)
+        doc = stage.absolute_refs(json.load(open(os.path.join(STAGE3, "calving.esm"))))
+        doc["metaparameters"]["NX"]["default"] = N
+        doc["metaparameters"]["NY"]["default"] = N
+        V = doc["models"]["Calving"]["variables"]
+        H = stage.window(g["H_flow"], i0, j0, N)
+        V["H"]["default"] = H.tolist()
+        V["mask"]["default"] = np.where(H > 0.01, 2.0, 0.0).tolist()   # flat bed at sea level
+        d = os.path.join(out, f"calving_step{n}")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "calving.esm")
+        json.dump(doc, open(p, "w"))
+        r = subprocess.run(["nice", "-n", "19", ESM, "simulate", p, "--format", "csv", "-o", os.path.join(d, "out.csv"), "--observed", "H_calved"],
+                           capture_output=True, text=True)
+        if r.returncode:
+            res[f"step{n}"] = {"error": r.stderr[-2000:]}
+            continue
+        vals, _ = read_csv(os.path.join(d, "out.csv"), N)
+        a = np.full((N, N), np.nan)
+        for idx, v in vals["H_calved"].items():
+            a[idx[0] - 1, idx[1] - 1] = v
+        err = float(np.abs(a - stage.window(g["H_calving"], i0, j0, N)).max())
+        res[f"step{n}"] = {"max_abs": err, "pass": err == 0.0}
+        print("calving", n, res[f"step{n}"], flush=True)
+    return res
 
 
 CHAINED = {  # model variable -> (dump source, field) at the end of step n
@@ -205,6 +241,10 @@ if __name__ == "__main__":
     report = {"N": N, "target": stage.TARGET}
     if mode in ("stages", "all"):
         report["stages"] = run_stages(out, N)
+        report["calving"] = check_calving(out, N)
+    if mode == "ready":
+        report["stages"] = run_stages(out, N, READY)
+        report["calving"] = check_calving(out, N)
     if mode in ("chained", "all"):
         report["chained"] = run_chained(out, N)
     json.dump(report, open(os.path.join(out, "report.json"), "w"), indent=1)

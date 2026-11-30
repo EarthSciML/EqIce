@@ -287,10 +287,7 @@
       {
         "leaf": "bed_load",
         "alg": "ForwardEuler",
-        "dt": "step",
-        "control": {
-          "dt_scope": "global"
-        }
+        "dt": "step"
       },
       {
         "every": {
