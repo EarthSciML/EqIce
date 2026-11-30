@@ -31,10 +31,10 @@ YEAR = 31536000.0
 
 # Per-field tolerances, relative to the largest |value| of the field over the compared cells, set from the
 # window checks (PROGRESS.md): round-off where the model reproduces PISM's arithmetic; the SSA velocity
-# from the Picard stopping test (QUESTIONS.md Q8); W from the substep resolution floor.
+# from the Picard stopping test on nuH (1e-4); W, which goes through many adaptive hydrology substeps.
 TOL = {
     "geometry.H": 1e-12, "sources.H": 1e-12, "energy.E": 1e-13, "age.age": 1e-13, "energy.bmelt": 1e-12,
-    "hydrology.W": 3e-4, "hydrology.W_till": 1e-12, "ssa.u": 1e-3, "ssa.v": 1e-3,
+    "hydrology.W": 1e-8, "hydrology.W_till": 1e-12, "ssa.u": 1e-3, "ssa.v": 1e-3,
     "bed.topg": 1e-9, "yield_stress.tauc": 1e-12,
 }
 

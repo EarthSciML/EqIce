@@ -19,11 +19,9 @@ SSA_INPUTS = {
     "ssa.E": (nc(EN), "enthalpy_in"),
 }
 # The Picard warm start: PISM keeps the previous step's (extrapolated) SSA velocity, 0 before step 1.
-# EarthSciIntegrator b9dc46a..5dd2ba2's Rust planner refuses the SSA operator when the stage's state sits
-# at that velocity (its central-difference check of the band model misses at the 1e-3 level), so the warm
-# start is opt-in: EQICE_SSA_WARM_START=1.
+# On by default since EarthSciIntegrator 2116b10 (D141) plans it; EQICE_SSA_WARM_START=0 starts from 0.
 import os as _os
-if _os.environ.get("EQICE_SSA_WARM_START", "0") == "1":
+if _os.environ.get("EQICE_SSA_WARM_START", "1") == "1":
     SSA_INPUTS["ssa.u"] = (("csv_prev", "stress_balance", None), "u")
     SSA_INPUTS["ssa.v"] = (("csv_prev", "stress_balance", None), "v")
 SSA_OUTPUTS = {
@@ -82,6 +80,7 @@ HYDROLOGY_INPUTS = {
     "hydrology.H": (cs("geometry"), "H_out"),
     "hydrology.mask": (cs("geometry"), "mask"),
     "hydrology.bmelt": (cs("stress_balance"), "bmelt"),
+    "hydrology.topg": (cs("bed"), "topg_in"),
 }
 HYDROLOGY_OUTPUTS = {
     "hydrology.W": (cs("hydrology"), "W_out"),

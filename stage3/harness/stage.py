@@ -68,10 +68,8 @@ STAGES = {
         "mounts": ["hydrology"],
         "couplings": [],
         "inputs": dump_map.HYDROLOGY_INPUTS, "outputs": dump_map.HYDROLOGY_OUTPUTS,
-        "operators": {"hydrology": {"select": {"components": ["hydrology"]}, "bind_dt": {"hydrology.dt": "leaf"}},
-                      "hydrology_clip": {"map": {"hydrology.W": "hydrology.W_bounded", "hydrology.W_till": "hydrology.W_till_bounded"}}},
-        "schedule": {"subcycle": {"sequence": [{"leaf": "hydrology", "alg": "ForwardEuler", "dt": "step"}, {"map": "hydrology_clip"}]},
-                     "limits": ["hydrology.cfl", "hydrology.diffusive", {"max": "365 day"}]},
+        "operators": "from_run_config:hydrology,hydrology_clip",
+        "schedule": "from_run_config:subcycle",
         "border": 4,
     },
     "bed": {
@@ -123,7 +121,9 @@ def from_run_config(st):
     if isinstance(st["operators"], str):
         names = st["operators"].split(":", 1)[1].split(",")
         st["operators"] = {k: rc["operators"][k] for k in names}
-    if isinstance(st["schedule"], str) and ":node:" in st["schedule"]:
+    if st["schedule"] == "from_run_config:subcycle":
+        st["schedule"] = next(n for n in rc["schedule"]["sequence"] if "subcycle" in n)
+    elif isinstance(st["schedule"], str) and ":node:" in st["schedule"]:
         nid = st["schedule"].split(":node:", 1)[1]
         st["schedule"] = next(n for n in rc["schedule"]["sequence"] if n.get("id") == nid)
     elif isinstance(st["schedule"], str):
