@@ -1299,3 +1299,20 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
   Result (13 min 41 s): every field within tolerance after every year: H to 3.0e-16, enthalpy to 1.4e-15,
   age to 1.1e-15, bed to 2.1e-11, tauc to 3.6e-16, W to 2.8e-9, W_till to 1.5e-13, basal melt to 1.5e-13
   (relative to the field's largest value).
+- **Final Test F** (eqice 88150dd; EarthSciIntegrator m4b-eqice-planner 2116b10; eqice.run.json with PISM's
+  recovery ladder, nuH under-relaxed by 0.8 then epsilon raised fourfold up to five times, and hydrology
+  substeps with no resolution floor). Jobs 12852330/12852331 failed at start: both rewrote
+  data/testf_initial.nc at once (fixed in cba7b28 by writing under a temporary name and renaming).
+  - Per-stage, Slurm job 12852409 (4 min 43 s), every stage x every step within tolerance; the largest
+    error relative to the field's largest value over steps 1-5: H after flow 5.6e-25, H after sources
+    1.5e-16, enthalpy 4.5e-16, age 3.8e-16, basal melt 1.7e-14, W 4.3e-15, W_till 7.0e-16, bed 2.1e-11,
+    bed load 1.5e-16, calving 0. SSA with the warm start (the previous step's C++ velocity; 0 on step 1):
+    u and v to 6.7e-8 on step 1 and 8.0e-10 to 8.4e-10 on steps 2-5 (was 2.5e-4 without the warm start),
+    one Picard iteration each step, as in the C++.
+  - The per-stage hydrology 3e-5 earlier was the harness, not the model: the stage did not feed the bed
+    elevation (it defaulted to 0) while the Test F bed subsides by millimetres a year, changing the
+    hydraulic potential. With hydrology.topg from bed/columns.csv topg_in it matches to round-off.
+  - Chained 5 steps, Slurm job 12852410 (15 min 11 s, data-fed initial state, step limits after the SSA
+    solve): every field within tolerance after every year; worst over the five years: H 3.0e-16, enthalpy
+    1.4e-15, age 1.1e-15, bed 2.1e-11, tauc 3.6e-16, W 5.3e-13 (was 2.8e-9 with the 1 s substep floor),
+    W_till 1.5e-13, basal melt 1.5e-13.
