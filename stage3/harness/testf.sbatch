@@ -27,4 +27,6 @@ if [ ! -x "$EQICE_ESI_TARGET/run_plan" ] || [ ! -x "$EQICE_ESI_TARGET/plan_one" 
      -p earthsci-integrator-planner --example plan_one -p earthsci-integrator --example run_plan)
 fi
 python3 -B "$EQICE/stage3/data/make_testf_initial.py" "$EQICE/stage3/data/testf_initial.nc"
+# EQICE_TESTF_INJECT=1 runs the chained case with the initial state written into the components, for a
+# runtime that cannot yet build a plan that has both data and implicit equations.
 python3 -B "$EQICE/stage3/harness/testf.py" "$MODE" "$OUT" 31

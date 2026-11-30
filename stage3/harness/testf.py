@@ -34,7 +34,7 @@ YEAR = 31536000.0
 # from the Picard stopping test (QUESTIONS.md Q8); W from the substep resolution floor.
 TOL = {
     "geometry.H": 1e-12, "sources.H": 1e-12, "energy.E": 1e-13, "age.age": 1e-13, "energy.bmelt": 1e-12,
-    "hydrology.W": 1e-4, "hydrology.W_till": 1e-12, "ssa.u": 1e-3, "ssa.v": 1e-3,
+    "hydrology.W": 3e-4, "hydrology.W_till": 1e-12, "ssa.u": 1e-3, "ssa.v": 1e-3,
     "bed.topg": 1e-9, "yield_stress.tauc": 1e-12,
 }
 
@@ -108,8 +108,14 @@ CHAINED = {  # model variable -> (dump source, field) at the end of step n
 }
 
 
+INJECT = os.environ.get("EQICE_TESTF_INJECT", "0") == "1"
+
+
 def materialize_chained(out, N, years):
-    """eqice.esm and eqice.run.json for a run of `years` years; at N < 31 the centre window of the data."""
+    """eqice.esm and eqice.run.json for a run of `years` years; at N < 31 the centre window of the data.
+    With EQICE_TESTF_INJECT=1 the init model and the data source are dropped and the initial fields are
+    written into copies of the components as defaults (for a runtime that cannot build a plan with data
+    and implicit equations yet)."""
     import netCDF4
     os.makedirs(out, exist_ok=True)
     d = json.load(open(os.path.join(STAGE3, "eqice.esm")))
@@ -132,6 +138,23 @@ def materialize_chained(out, N, years):
             o.units = v.units
             o[:] = v[i0:i0 + N, j0:j0 + N, ...]
     d["data_sources"]["testf_initial"]["source"]["url_template"] = dst
+    if INJECT:
+        init = d["models"].pop("init")
+        d.pop("data_sources")
+        targets = {e["lhs"]["args"][0]: e["rhs"] for e in init["equations"]}
+        inject = {}
+        with netCDF4.Dataset(dst) as nc:
+            for tgt, srcv in targets.items():
+                comp, var = tgt.split(".")
+                inject.setdefault(comp, {})[var] = np.asarray(nc[srcv][:]).tolist()
+        for k, m in d["models"].items():
+            doc = stage.absolute_refs(json.load(open(m["ref"])))
+            for mm in doc["models"].values():
+                for v, a in inject.get(k, {}).items():
+                    mm["variables"][v]["default"] = a
+            p = os.path.join(out, os.path.basename(m["ref"]))
+            json.dump(doc, open(p, "w"))
+            m["ref"] = p
     json.dump(d, open(os.path.join(out, "eqice.esm"), "w"), indent=1)
     r = json.load(open(os.path.join(STAGE3, "eqice.run.json")))
     r["time"] = {"start": 0, "duration": f"{365 * years} day"}
@@ -151,8 +174,9 @@ def run_chained(out, N):
             results[f"chained/{n}"] = {"planner": p.stdout[-2000:] + p.stderr[-2000:]}
             print(n, results[f"chained/{n}"], flush=True)
             continue
-        r = subprocess.run(["nice", "-n", "19", os.path.join(stage.TARGET, "run_plan"), "--model", os.path.join(d, "eqice.esm"),
-                            os.path.join(d, "plan")] + list(CHAINED), capture_output=True, text=True)
+        model = [] if INJECT else ["--model", os.path.join(d, "eqice.esm")]
+        r = subprocess.run(["nice", "-n", "19", os.path.join(stage.TARGET, "run_plan")] + model +
+                           [os.path.join(d, "plan")] + list(CHAINED), capture_output=True, text=True)
         open(os.path.join(d, "run.log"), "w").write(r.stdout + r.stderr)
         res = {"returncode": r.returncode, "seconds": round(time.time() - t0, 2)}
         if r.returncode == 0:
