@@ -1288,3 +1288,4 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
   `EQICE_TESTF_INJECT=1`), eqice 667a452, EarthSciIntegrator m4b-eqice-planner b9dc46a; output under
   /scratch/ctessum/eqice-testf/runs/. SSA and hydrology results are provisional (the PISM norm, nuH
   under-relaxation and the subcycle resolution key are not in the integrator yet); the chained run waits.
+  Hydrology refused there (NaN band at W = 0), fixed in 055c8ac and rerun as job 12850521.
