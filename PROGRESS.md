@@ -1295,3 +1295,4 @@ EarthSciIntegrator's requirements (the integrator states how to step; the model 
   iteration; the stage started from 0. Warm-starting the stage from the C++ velocity (job 12850687) is refused
   by the planner's band check at that state (central differences off by ~1e-3); the warm start is opt-in
   (EQICE_SSA_WARM_START=1) until that is fixed.
+- **Chained 5-step Test F (provisional):** Slurm job 12851399, eqice b1df9ed, EarthSciIntegrator m4b-eqice-planner e92e161, data-fed initial state; nuH under-relaxation and the subcycle resolution key not in yet.
