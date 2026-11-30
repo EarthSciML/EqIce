@@ -217,6 +217,81 @@
       "description": "Mask predicate grounded_ice(m) of util/Mask.hh: grounded ice (2).",
       "params": ["m"],
       "body": {"op": "==", "args": ["m", 2.0]}
+    },
+    "pism_flux_out": {
+      "description": "Thickness that the outgoing fluxes of one cell remove in a step dt (details::flux_out of geometry/flux_limiter.cc): dt ((max(Q_e, 0) + max(-Q_w, 0))/dx + (max(Q_n, 0) + max(-Q_s, 0))/dy), with Q_e, Q_w, Q_n, Q_s the fluxes through the cell's east, west, north and south faces.",
+      "params": ["Q_e", "Q_w", "Q_n", "Q_s", "dt"],
+      "body": {
+        "op": "*",
+        "args": [
+          "dt",
+          {
+            "op": "+",
+            "args": [
+              {
+                "op": "/",
+                "args": [
+                  {
+                    "op": "+",
+                    "args": [{"op": "max", "args": ["Q_e", 0.0]}, {"op": "max", "args": [{"op": "-", "args": ["Q_w"]}, 0.0]}]
+                  },
+                  "dx"
+                ]
+              },
+              {
+                "op": "/",
+                "args": [
+                  {
+                    "op": "+",
+                    "args": [{"op": "max", "args": ["Q_n", 0.0]}, {"op": "max", "args": [{"op": "-", "args": ["Q_s"]}, 0.0]}]
+                  },
+                  "dy"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "pism_face_flux_limit": {
+      "description": "Limited thickness F moved through one face in a step (flux_limiter of geometry/flux_limiter.cc): with F_out_c and F_out_n the outgoing thickness of the cell and of its neighbour across the face and x_c, x_n their available thickness, max(min(F, max(F, 0) x_c / F_out_c), -max(-F, 0) x_n / F_out_n), each scaled term 0 where its F_out is 0. Positive F leaves the cell.",
+      "params": ["F", "F_out_c", "F_out_n", "x_c", "x_n"],
+      "body": {
+        "op": "max",
+        "args": [
+          {
+            "op": "min",
+            "args": [
+              "F",
+              {
+                "op": "ifelse",
+                "args": [
+                  {"op": "!=", "args": ["F_out_c", 0.0]},
+                  {"op": "*", "args": [{"op": "/", "args": [{"op": "max", "args": ["F", 0.0]}, "F_out_c"]}, "x_c"]},
+                  0.0
+                ]
+              }
+            ]
+          },
+          {
+            "op": "ifelse",
+            "args": [
+              {"op": "!=", "args": ["F_out_n", 0.0]},
+              {
+                "op": "*",
+                "args": [
+                  {
+                    "op": "/",
+                    "args": [{"op": "-", "args": [{"op": "max", "args": [{"op": "-", "args": ["F"]}, 0.0]}]}, "F_out_n"]
+                  },
+                  "x_n"
+                ]
+              },
+              0.0
+            ]
+          }
+        ]
+      }
     }
   }
 }

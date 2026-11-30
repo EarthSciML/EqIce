@@ -1,0 +1,209 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "bed",
+    "description": "PISM's bed deformation by pointwise isostasy (stage 3 of the eqice project): the load accumulated over time between updates (a tendency), and the bed_deformation map that, every update interval, sets the bed from the time-averaged load, records the load and the uplift and restarts the accumulation (BedDef::update, PointwiseIsostasy::update_impl). bugs.md #10 (the init anchor) does not arise: the stored bed is the bed after the previous update. Reference implementation: PISM v2.3.2 (stage1/pism/src/earth/BedDef.cc, PointwiseIsostasy.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:bed_deformation"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "PointwiseIsostasy": {
+      "operator_imports": [{"ref": "../stage2/bed_templates.esm"}],
+      "variables": {
+        "topg": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Bed elevation: stored, changed only by the bed_deformation map.",
+          "shape": ["x", "y"]
+        },
+        "load_last": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Load (ice-equivalent thickness) at the previous bed update.",
+          "shape": ["x", "y"]
+        },
+        "uplift": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Bed uplift rate of the last update.",
+          "shape": ["x", "y"]
+        },
+        "load_acc": {
+          "type": "unknown",
+          "units": "m*s",
+          "default": 0.0,
+          "description": "Time integral of the load since the last bed update (BedDef::accumulate_load): its tendency is the load, and the bed_deformation map resets it.",
+          "shape": ["x", "y"]
+        },
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "rho_water": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 1028.0,
+          "description": "Sea water density (constants.sea_water.density)."
+        },
+        "sea_level": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Sea level elevation (sea_level.model constant, 0 in Test F)."
+        },
+        "rho_mantle": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 3300.0,
+          "description": "Mantle density (bed_deformation.mantle_density)."
+        },
+        "dt_beddef": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Time since the last bed update; the run config binds it to the interval of the every node (bind_dt node)."
+        },
+        "load": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Load of the column in ice-equivalent thickness: H where it exceeds the ocean load (rho_water/rho_ice) max(sea_level - topg, 0), else 0 (compute_load).",
+          "shape": ["x", "y"]
+        },
+        "load_avg": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Load averaged over the interval since the last update, load_acc / dt_beddef. Source for load_last.",
+          "shape": ["x", "y"]
+        },
+        "topg_new": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Bed after the pointwise-isostasy update topg - (rho_ice/rho_mantle)(load_avg - load_last) (PointwiseIsostasy::update_impl, with topg_last equal to the current bed).",
+          "shape": ["x", "y"]
+        },
+        "uplift_new": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Uplift of the update, (topg_new - topg)/dt_beddef.",
+          "shape": ["x", "y"]
+        },
+        "load_acc_reset": {
+          "type": "unknown",
+          "units": "m*s",
+          "description": "Zero: the value load_acc restarts from after an update.",
+          "shape": ["x", "y"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "load",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "bed_load",
+              "args": [
+                {"op": "index", "args": ["H", "i", "j"]},
+                {
+                  "op": "bed_ocean_load",
+                  "args": [
+                    "rho_water",
+                    "rho_ice",
+                    {"op": "bed_ocean_depth", "args": ["sea_level", {"op": "index", "args": ["topg", "i", "j"]}]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "_comment": "The load accumulates over time between bed updates.",
+          "lhs": {"op": "D", "args": ["load_acc"], "wrt": "t"},
+          "rhs": "load"
+        },
+        {
+          "lhs": "load_avg",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "/", "args": [{"op": "index", "args": ["load_acc", "i", "j"]}, "dt_beddef"]}
+          }
+        },
+        {
+          "lhs": "topg_new",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "isostatic_bed_update",
+              "args": [
+                {"op": "index", "args": ["topg", "i", "j"]},
+                {"op": "index", "args": ["load_avg", "i", "j"]},
+                {"op": "index", "args": ["load_last", "i", "j"]},
+                "rho_ice",
+                "rho_mantle"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "uplift_new",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "-",
+                  "args": [{"op": "index", "args": ["topg_new", "i", "j"]}, {"op": "index", "args": ["topg", "i", "j"]}]
+                },
+                "dt_beddef"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "load_acc_reset",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "*", "args": [0.0, {"op": "index", "args": ["load_acc", "i", "j"]}]}
+          }
+        }
+      ]
+    }
+  }
+}

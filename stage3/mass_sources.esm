@@ -1,0 +1,208 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "mass_sources",
+    "description": "PISM's source term step (stage 3 of the eqice project): surface and basal mass balance of the ice thickness, each change cut so that H stays non-negative (GeometryEvolution::compute_surface_and_basal_mass_balance, effective_change), written as the legacy increment over the step that a ForwardEuler leaf applies exactly; and the combined basal melt rate of IceModel::combine_basal_melt_rate, stored at the start of the step by the basal_melt map. Reference implementation: PISM v2.3.2 (stage1/pism/src/geometry/GeometryEvolution.cc; stage1/instrument/instrument_icemodel.cc combine_basal_melt_rate).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:geometry"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "MassSources": {
+      "operator_imports": [{"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}],
+      "variables": {
+        "H": {
+          "type": "unknown",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness. operator_compose merges it into geometry.H, so this component's tendency adds to the flow tendency.",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "bc_mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Ice-thickness Dirichlet mask; none in Test F.",
+          "shape": ["x", "y"]
+        },
+        "smb": {
+          "type": "parameter",
+          "units": "kg/(m^2*s)",
+          "default": 0.0,
+          "description": "Surface mass balance rate (from surface.smb).",
+          "shape": ["x", "y"]
+        },
+        "bmelt": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Combined basal melt rate of the step, stored by the basal_melt map at its start (IceModel::combine_basal_melt_rate).",
+          "shape": ["x", "y"]
+        },
+        "bmelt_grounded": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Basal melt rate of grounded ice from the last energy step (from energy.bmelt; 0 until the energy component exists).",
+          "shape": ["x", "y"]
+        },
+        "shelf_flux": {
+          "type": "parameter",
+          "units": "kg/(m^2*s)",
+          "default": 0.0,
+          "description": "Shelf-base mass flux (from ocean.shelf_base_mass_flux).",
+          "shape": ["x", "y"]
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Length of the step being taken; the run config binds it (bind_dt)."
+        },
+        "bmelt_combined": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Combined basal melt rate (combine_basal_melt_rate, geometry.grounded_cell_fraction off): the grounded rate where the cell is not ocean, the shelf-base mass flux / rho_ice where it is. Source of the basal_melt map.",
+          "shape": ["x", "y"]
+        },
+        "dH_SMB": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Effective thickness change from the surface mass balance over the step (compute_surface_and_basal_mass_balance): effective_change(H, dt smb / rho_ice), 0 at Dirichlet cells and ice-free ocean.",
+          "shape": ["x", "y"]
+        },
+        "dH_BMB": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Effective thickness change from basal melt over the step: effective_change(H + dH_SMB, -dt bmelt).",
+          "shape": ["x", "y"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "bmelt_combined",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": ">=", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 3.0]},
+                {"op": "/", "args": [{"op": "index", "args": ["shelf_flux", "i", "j"]}, "rho_ice"]},
+                {"op": "index", "args": ["bmelt_grounded", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "dH_SMB",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {"op": ">", "args": [{"op": "index", "args": ["bc_mask", "i", "j"]}, 0.5]},
+                    {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 4.0]}
+                  ]
+                },
+                0.0,
+                {
+                  "op": "pism_effective_change",
+                  "args": [
+                    {"op": "index", "args": ["H", "i", "j"]},
+                    {
+                      "op": "/",
+                      "args": [{"op": "*", "args": ["dt", {"op": "index", "args": ["smb", "i", "j"]}]}, "rho_ice"]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "dH_BMB",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {"op": ">", "args": [{"op": "index", "args": ["bc_mask", "i", "j"]}, 0.5]},
+                    {"op": "==", "args": [{"op": "index", "args": ["mask", "i", "j"]}, 4.0]}
+                  ]
+                },
+                0.0,
+                {
+                  "op": "pism_effective_change",
+                  "args": [
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["dH_SMB", "i", "j"]}]
+                    },
+                    {"op": "-", "args": [{"op": "*", "args": ["dt", {"op": "index", "args": ["bmelt", "i", "j"]}]}]}
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "_comment": "Source term step as the legacy increment (dH_SMB + dH_BMB)/dt; a ForwardEuler leaf with dt step and dt bound reproduces GeometryEvolution::source_term_step + apply_mass_fluxes exactly.",
+          "lhs": {"op": "D", "args": ["H"], "wrt": "t"},
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "/",
+              "args": [
+                {
+                  "op": "+",
+                  "args": [{"op": "index", "args": ["dH_SMB", "i", "j"]}, {"op": "index", "args": ["dH_BMB", "i", "j"]}]
+                },
+                "dt"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,736 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "geometry",
+    "description": "PISM's geometry and mass transport (stage 3 of the eqice project): the ice thickness H with the flow step of GeometryEvolution (mask-limited diffusive SIA and upwind advective face fluxes, the positivity-preserving flux limiter, the flux divergence, ensure_nonnegativity) written as the legacy increment dH_flow/dt that a ForwardEuler leaf with the step bound to dt applies exactly; the cell type and surface elevation as observeds of H, the bed and sea level; the enforce_consistency map (Geometry::ensure_consistency); and the SIA diffusivity step limit. The stress-balance fields it reads are the ones stored at the start of the step. Neighbours are PISM's periodic DMDA ghosts. Part-grid (ice-free ocean cells next to ice filling through Href) is not modelled yet. Reference implementation: PISM v2.3.2 (stage1/pism/src/geometry/GeometryEvolution.cc, flux_limiter.cc, Geometry.cc; icemodel/IceModel.cc enforce_consistency_of_geometry; stressbalance/timestepping.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:geometry", "grid:cartesian_uniform_2d"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "Geometry": {
+      "operator_imports": [
+        {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
+        {"ref": "./pism_operators.esm"},
+        {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}
+      ],
+      "variables": {
+        "H": {
+          "type": "unknown",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness: the state of mass continuity. This component writes its flow tendency; mass_sources.esm adds the surface and basal mass balance (operator_compose).",
+          "shape": ["x", "y"]
+        },
+        "Href": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Area-specific ice volume of partially filled cells (part-grid). Only the part-grid fill changes it, which is not modelled yet (QUESTIONS.md Q6), so it stays 0 on Test F; enforce_consistency folds it into H.",
+          "shape": ["x", "y"]
+        },
+        "topg": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Bed elevation (from bed.topg).",
+          "shape": ["x", "y"]
+        },
+        "bc_mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Ice-thickness Dirichlet mask (1 where H is held); none in Test F.",
+          "shape": ["x", "y"]
+        },
+        "u_adv": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Advective (SSA) velocity, x component, stored by the stress_balance map at the start of the step (from sb.u_adv).",
+          "shape": ["x", "y"]
+        },
+        "v_adv": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Advective velocity, y component (from sb.v_adv).",
+          "shape": ["x", "y"]
+        },
+        "q_x": {
+          "type": "parameter",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "Diffusive SIA flux through the east face, stored at the start of the step (from sb.q_x).",
+          "shape": ["x", "y"]
+        },
+        "q_y": {
+          "type": "parameter",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "Diffusive SIA flux through the north face (from sb.q_y).",
+          "shape": ["x", "y"]
+        },
+        "D_max": {
+          "type": "parameter",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "Largest SIA diffusivity of the step (from sb.D_max)."
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "rho_water": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 1028.0,
+          "description": "Sea water density (constants.sea_water.density)."
+        },
+        "sea_level": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Sea level elevation (sea_level.model constant, 0 in Test F)."
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (time_stepping.maximum_time_step, 1 yr of 365 days); seeds the step limits as PISM does."
+        },
+        "dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Length of the step being taken; the run config binds it (bind_dt)."
+        },
+        "H_ice_free": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.01,
+          "description": "Ice-free thickness threshold of the cell type (geometry.ice_free_thickness_standard)."
+        },
+        "adaptive_ratio": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.12,
+          "description": "Safety factor of the diffusivity step limit (time_stepping.adaptive_ratio)."
+        },
+        "eps": {
+          "type": "parameter",
+          "units": "m",
+          "default": 2.220446049250313e-16,
+          "description": "Thickness tolerance of the flux limiter (std::numeric_limits<double>::epsilon(), used as a thickness)."
+        },
+        "mask": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Cell type (GeometryCalculator::compute with the threshold H_ice_free): 0 ice-free bedrock, 2 grounded ice, 3 floating ice, 4 ice-free ocean. PISM recomputes it in every enforce_consistency_of_geometry, right after each change of H, so as an observed of H it equals PISM's stored field wherever PISM reads it (QUESTIONS.md Q4).",
+          "shape": ["x", "y"]
+        },
+        "surface": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Ice surface elevation: bed + H where grounded, sea_level + (rho_ice/rho_water) H where floating.",
+          "shape": ["x", "y"]
+        },
+        "mask_e": {"type": "unknown", "units": "1", "description": "mask of the east neighbour.", "shape": ["x", "y"]},
+        "mask_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "H_e": {"type": "unknown", "units": "m", "description": "H of the east neighbour.", "shape": ["x", "y"]},
+        "H_n": {"type": "unknown", "units": "m", "description": "H of the north neighbour.", "shape": ["x", "y"]},
+        "u_adv_e": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "u_adv of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "v_adv_n": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "v_adv of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "Q_x": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Flux through the east face before the positivity limiter: the mask-limited diffusive flux plus the mask-limited upwind advective flux (GeometryEvolution::compute_interface_fluxes).",
+          "shape": ["x", "y"]
+        },
+        "Q_y": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Flux through the north face before the positivity limiter.",
+          "shape": ["x", "y"]
+        },
+        "Q_x_w": {"type": "unknown", "units": "m^2/s", "description": "Q_x on the west face.", "shape": ["x", "y"]},
+        "Q_y_s": {"type": "unknown", "units": "m^2/s", "description": "Q_y on the south face.", "shape": ["x", "y"]},
+        "div_Q0": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Flux divergence before the limiter, (Q_x - Q_x_w)/dx + (Q_y - Q_y_s)/dy.",
+          "shape": ["x", "y"]
+        },
+        "F_out": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Thickness the outgoing fluxes of the cell remove in the step (flux_out).",
+          "shape": ["x", "y"]
+        },
+        "keeps_positive": {
+          "type": "unknown",
+          "units": "1",
+          "description": "1 where the unlimited fluxes leave H non-negative: div_Q0 <= 0 or H - dt div_Q0 >= eps (make_nonnegative_preserving).",
+          "shape": ["x", "y"]
+        },
+        "keeps_positive_e": {
+          "type": "unknown",
+          "units": "1",
+          "description": "keeps_positive of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "keeps_positive_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "keeps_positive of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "F_out_e": {
+          "type": "unknown",
+          "units": "m",
+          "description": "F_out of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "F_out_n": {
+          "type": "unknown",
+          "units": "m",
+          "description": "F_out of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "Q_x_lim": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Flux through the east face after make_nonnegative_preserving: unchanged where the cell and its east and north neighbours stay non-negative, else limited so that no cell loses more than its thickness.",
+          "shape": ["x", "y"]
+        },
+        "Q_y_lim": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Flux through the north face after the limiter.",
+          "shape": ["x", "y"]
+        },
+        "Q_x_lim_w": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Q_x_lim on the west face.",
+          "shape": ["x", "y"]
+        },
+        "Q_y_lim_s": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Q_y_lim on the south face.",
+          "shape": ["x", "y"]
+        },
+        "div_Q": {
+          "type": "unknown",
+          "units": "m/s",
+          "description": "Flux divergence (GeometryEvolution::compute_flux_divergence), 0 at thickness Dirichlet cells.",
+          "shape": ["x", "y"]
+        },
+        "dH_flow": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Thickness change of the flow step, -dt div_Q, cut to -H where it would make H negative (ensure_nonnegativity). Part-grid filling of ice-free ocean cells is not modelled (QUESTIONS.md Q6; inert on Test F).",
+          "shape": ["x", "y"]
+        },
+        "H_consistent": {
+          "type": "unknown",
+          "units": "m",
+          "description": "H after Geometry::ensure_consistency: a cell with ice and partial-cell volume takes the volume into its thickness. The source of the enforce_consistency map.",
+          "shape": ["x", "y"]
+        },
+        "Href_consistent": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Href after Geometry::ensure_consistency (0 where it was folded into H).",
+          "shape": ["x", "y"]
+        },
+        "diffusivity": {
+          "type": "unknown",
+          "units": "s",
+          "description": "Step limit of the explicit SIA mass continuity (max_timestep_diffusivity): adaptive_ratio 2 / (D_max (1/dx^2 + 1/dy^2)), or max_dt where there is no diffusion."
+        }
+      },
+      "equations": [
+        {
+          "lhs": "mask",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_cell_mask",
+              "args": [
+                "sea_level",
+                {"op": "index", "args": ["topg", "i", "j"]},
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "/", "args": ["rho_ice", "rho_water"]},
+                "H_ice_free"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "surface",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_cell_surface",
+              "args": [
+                "sea_level",
+                {"op": "index", "args": ["topg", "i", "j"]},
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "/", "args": ["rho_ice", "rho_water"]}
+              ]
+            }
+          }
+        },
+        {"lhs": "mask_e", "rhs": {"op": "east", "args": ["mask"]}},
+        {"lhs": "mask_n", "rhs": {"op": "north", "args": ["mask"]}},
+        {"lhs": "H_e", "rhs": {"op": "east", "args": ["H"]}},
+        {"lhs": "H_n", "rhs": {"op": "north", "args": ["H"]}},
+        {"lhs": "u_adv_e", "rhs": {"op": "east", "args": ["u_adv"]}},
+        {"lhs": "v_adv_n", "rhs": {"op": "north", "args": ["v_adv"]}},
+        {
+          "lhs": "Q_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_face_flux",
+              "args": [
+                {"op": "index", "args": ["mask", "i", "j"]},
+                {"op": "index", "args": ["mask_e", "i", "j"]},
+                {"op": "index", "args": ["q_x", "i", "j"]},
+                {"op": "index", "args": ["u_adv", "i", "j"]},
+                {"op": "index", "args": ["u_adv_e", "i", "j"]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]},
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "index", "args": ["H_e", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Q_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_face_flux",
+              "args": [
+                {"op": "index", "args": ["mask", "i", "j"]},
+                {"op": "index", "args": ["mask_n", "i", "j"]},
+                {"op": "index", "args": ["q_y", "i", "j"]},
+                {"op": "index", "args": ["v_adv", "i", "j"]},
+                {"op": "index", "args": ["v_adv_n", "i", "j"]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]},
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "index", "args": ["H_n", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {"lhs": "Q_x_w", "rhs": {"op": "west", "args": ["Q_x"]}},
+        {"lhs": "Q_y_s", "rhs": {"op": "south", "args": ["Q_y"]}},
+        {
+          "lhs": "div_Q0",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "+",
+              "args": [
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["Q_x", "i", "j"]}, {"op": "index", "args": ["Q_x_w", "i", "j"]}]
+                    },
+                    "dx"
+                  ]
+                },
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [{"op": "index", "args": ["Q_y", "i", "j"]}, {"op": "index", "args": ["Q_y_s", "i", "j"]}]
+                    },
+                    "dy"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "F_out",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_flux_out",
+              "args": [
+                {"op": "index", "args": ["Q_x", "i", "j"]},
+                {"op": "index", "args": ["Q_x_w", "i", "j"]},
+                {"op": "index", "args": ["Q_y", "i", "j"]},
+                {"op": "index", "args": ["Q_y_s", "i", "j"]},
+                "dt"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "keeps_positive",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "or",
+                  "args": [
+                    {"op": "<=", "args": [{"op": "index", "args": ["div_Q0", "i", "j"]}, 0.0]},
+                    {
+                      "op": ">=",
+                      "args": [
+                        {
+                          "op": "-",
+                          "args": [
+                            {"op": "index", "args": ["H", "i", "j"]},
+                            {"op": "*", "args": ["dt", {"op": "index", "args": ["div_Q0", "i", "j"]}]}
+                          ]
+                        },
+                        "eps"
+                      ]
+                    }
+                  ]
+                },
+                1.0,
+                0.0
+              ]
+            }
+          }
+        },
+        {"lhs": "keeps_positive_e", "rhs": {"op": "east", "args": ["keeps_positive"]}},
+        {"lhs": "keeps_positive_n", "rhs": {"op": "north", "args": ["keeps_positive"]}},
+        {"lhs": "F_out_e", "rhs": {"op": "east", "args": ["F_out"]}},
+        {"lhs": "F_out_n", "rhs": {"op": "north", "args": ["F_out"]}},
+        {
+          "lhs": "Q_x_lim",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["keeps_positive", "i", "j"]}, 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["keeps_positive_e", "i", "j"]}, 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["keeps_positive_n", "i", "j"]}, 1.0]}
+                  ]
+                },
+                {"op": "index", "args": ["Q_x", "i", "j"]},
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {
+                          "op": "pism_face_flux_limit",
+                          "args": [
+                            {"op": "/", "args": [{"op": "*", "args": [{"op": "index", "args": ["Q_x", "i", "j"]}, "dt"]}, "dx"]},
+                            {"op": "index", "args": ["F_out", "i", "j"]},
+                            {"op": "index", "args": ["F_out_e", "i", "j"]},
+                            {"op": "max", "args": [{"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "eps"]}, 0.0]},
+                            {
+                              "op": "max",
+                              "args": [{"op": "-", "args": [{"op": "index", "args": ["H_e", "i", "j"]}, "eps"]}, 0.0]
+                            }
+                          ]
+                        },
+                        "dx"
+                      ]
+                    },
+                    "dt"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Q_y_lim",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": "==", "args": [{"op": "index", "args": ["keeps_positive", "i", "j"]}, 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["keeps_positive_e", "i", "j"]}, 1.0]},
+                    {"op": "==", "args": [{"op": "index", "args": ["keeps_positive_n", "i", "j"]}, 1.0]}
+                  ]
+                },
+                {"op": "index", "args": ["Q_y", "i", "j"]},
+                {
+                  "op": "/",
+                  "args": [
+                    {
+                      "op": "*",
+                      "args": [
+                        {
+                          "op": "pism_face_flux_limit",
+                          "args": [
+                            {"op": "/", "args": [{"op": "*", "args": [{"op": "index", "args": ["Q_y", "i", "j"]}, "dt"]}, "dy"]},
+                            {"op": "index", "args": ["F_out", "i", "j"]},
+                            {"op": "index", "args": ["F_out_n", "i", "j"]},
+                            {"op": "max", "args": [{"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}, "eps"]}, 0.0]},
+                            {
+                              "op": "max",
+                              "args": [{"op": "-", "args": [{"op": "index", "args": ["H_n", "i", "j"]}, "eps"]}, 0.0]
+                            }
+                          ]
+                        },
+                        "dy"
+                      ]
+                    },
+                    "dt"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {"lhs": "Q_x_lim_w", "rhs": {"op": "west", "args": ["Q_x_lim"]}},
+        {"lhs": "Q_y_lim_s", "rhs": {"op": "south", "args": ["Q_y_lim"]}},
+        {
+          "lhs": "div_Q",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": ">", "args": [{"op": "index", "args": ["bc_mask", "i", "j"]}, 0.5]},
+                0.0,
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "/",
+                      "args": [
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["Q_x_lim", "i", "j"]}, {"op": "index", "args": ["Q_x_lim_w", "i", "j"]}]
+                        },
+                        "dx"
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        {
+                          "op": "-",
+                          "args": [{"op": "index", "args": ["Q_y_lim", "i", "j"]}, {"op": "index", "args": ["Q_y_lim_s", "i", "j"]}]
+                        },
+                        "dy"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "dH_flow",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "<",
+                  "args": [
+                    {
+                      "op": "-",
+                      "args": [
+                        {"op": "index", "args": ["H", "i", "j"]},
+                        {"op": "*", "args": ["dt", {"op": "index", "args": ["div_Q", "i", "j"]}]}
+                      ]
+                    },
+                    0.0
+                  ]
+                },
+                {"op": "-", "args": [{"op": "index", "args": ["H", "i", "j"]}]},
+                {"op": "-", "args": [{"op": "*", "args": ["dt", {"op": "index", "args": ["div_Q", "i", "j"]}]}]}
+              ]
+            }
+          }
+        },
+        {
+          "_comment": "Mass continuity: the flow step's increment dH_flow as a rate over the step dt; a ForwardEuler leaf with dt step and dt bound to the leaf reproduces GeometryEvolution::flow_step + apply_flux_divergence exactly.",
+          "lhs": {"op": "D", "args": ["H"], "wrt": "t"},
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "/", "args": [{"op": "index", "args": ["dH_flow", "i", "j"]}, "dt"]}
+          }
+        },
+        {
+          "lhs": "H_consistent",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": ">", "args": [{"op": "index", "args": ["H", "i", "j"]}, 0.0]},
+                    {"op": ">", "args": [{"op": "index", "args": ["Href", "i", "j"]}, 0.0]}
+                  ]
+                },
+                {
+                  "op": "+",
+                  "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["Href", "i", "j"]}]
+                },
+                {"op": "index", "args": ["H", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "Href_consistent",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "and",
+                  "args": [
+                    {"op": ">", "args": [{"op": "index", "args": ["H", "i", "j"]}, 0.0]},
+                    {"op": ">", "args": [{"op": "index", "args": ["Href", "i", "j"]}, 0.0]}
+                  ]
+                },
+                0.0,
+                {"op": "index", "args": ["Href", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "diffusivity",
+          "rhs": {
+            "op": "ifelse",
+            "args": [
+              {"op": ">", "args": ["D_max", 0.0]},
+              {
+                "op": "/",
+                "args": [
+                  {"op": "*", "args": ["adaptive_ratio", 2.0]},
+                  {
+                    "op": "*",
+                    "args": [
+                      "D_max",
+                      {
+                        "op": "+",
+                        "args": [
+                          {"op": "/", "args": [1.0, {"op": "*", "args": ["dx", "dx"]}]},
+                          {"op": "/", "args": [1.0, {"op": "*", "args": ["dy", "dy"]}]}
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "max_dt"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

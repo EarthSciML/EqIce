@@ -1,0 +1,1020 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "sia",
+    "description": "PISM's SIAFD shallow-ice approximation on the full grid (stage 3 of the eqice project): the Haseloff surface gradients on the staggered faces (surface_gradient_haseloff), the face diffusivity D = integral of depth * 2 e theta p A(T) (alpha p)^n over the face column (compute_diffusivity, flow law arr with the standard enthalpy converter, bugs.md #6), the diffusive flux q = -D grad h (compute_diffusive_flux), and the largest diffusivity for the step limit. Boundary faces carry D = 0 as PISM's non-periodic grid gives them; neighbours are PISM's periodic DMDA ghosts (grid_operators.esm). The 3-D velocities u3, v3, w3 and the volumetric strain heating that energy and age read are not in this document yet (they come with the energy/age components, PLAN.md). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/sia/SIAFD.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:sia", "grid:cartesian_uniform_2d"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "SIA": {
+      "operator_imports": [
+        {"ref": "./grid_operators.esm", "bindings": {"NX": "NX", "NY": "NY", "NZ": "NZ"}},
+        {"ref": "./pism_operators.esm"},
+        {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}},
+        {"ref": "../stage2/sia_templates.esm"},
+        {"ref": "../stage2/ice_rheology_templates.esm"}
+      ],
+      "variables": {
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "surface": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice surface elevation (from geometry.surface).",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "E": {
+          "type": "parameter",
+          "units": "J/kg",
+          "default": 0.0,
+          "description": "Ice enthalpy on the storage levels (from energy.E).",
+          "shape": ["x", "y", "zlev"]
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y."
+        },
+        "dz": {
+          "type": "parameter",
+          "units": "m",
+          "default": 66.66666666666667,
+          "description": "Storage-level spacing Lz/(Mz - 1)."
+        },
+        "rho_ice": {"type": "parameter", "units": "kg/m^3", "default": 910.0, "description": "Ice density."},
+        "g": {"type": "parameter", "units": "m/s^2", "default": 9.81, "description": "Standard gravity."},
+        "n": {
+          "type": "parameter",
+          "units": "1",
+          "default": 3.0,
+          "description": "Glen exponent (stress_balance.sia.Glen_exponent)."
+        },
+        "A_cold": {
+          "type": "parameter",
+          "units": "1/(Pa^3*s)",
+          "default": 3.61e-13,
+          "description": "Paterson-Budd cold softness prefactor (flow law arr)."
+        },
+        "Q_cold": {
+          "type": "parameter",
+          "units": "J/mol",
+          "default": 60000.0,
+          "description": "Paterson-Budd cold activation energy."
+        },
+        "R_ideal_gas": {
+          "type": "parameter",
+          "units": "J/(mol*K)",
+          "default": 8.31441,
+          "description": "Ideal gas constant."
+        },
+        "c_ice": {
+          "type": "parameter",
+          "units": "J/(kg*K)",
+          "default": 2009.0,
+          "description": "Specific heat capacity of ice."
+        },
+        "T_0": {
+          "type": "parameter",
+          "units": "K",
+          "default": 223.15,
+          "description": "Enthalpy reference temperature."
+        },
+        "T_melting": {
+          "type": "parameter",
+          "units": "K",
+          "default": 273.15,
+          "description": "Melting point at atmospheric pressure."
+        },
+        "beta_Clausius_Clapeyron": {
+          "type": "parameter",
+          "units": "K/Pa",
+          "default": 7.9e-08,
+          "description": "Clausius-Clapeyron constant."
+        },
+        "e_factor": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.0,
+          "description": "SIA enhancement factor (stress_balance.sia.enhancement_factor)."
+        },
+        "theta": {
+          "type": "parameter",
+          "units": "1",
+          "default": 1.0,
+          "description": "Grain-size/age factor of SIAFD::compute_diffusivity (1: no age coupling)."
+        },
+        "z": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Height of the storage levels above the base, (k - 1) dz.",
+          "shape": ["zlev"]
+        },
+        "H_e": {"type": "unknown", "units": "m", "description": "H of the east neighbour.", "shape": ["x", "y"]},
+        "H_n": {"type": "unknown", "units": "m", "description": "H of the north neighbour.", "shape": ["x", "y"]},
+        "mask_e": {"type": "unknown", "units": "1", "description": "mask of the east neighbour.", "shape": ["x", "y"]},
+        "mask_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "surface_e": {
+          "type": "unknown",
+          "units": "m",
+          "description": "surface of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "surface_n": {
+          "type": "unknown",
+          "units": "m",
+          "description": "surface of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "E_e": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the east neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "E_n": {
+          "type": "unknown",
+          "units": "J/kg",
+          "description": "Enthalpy column of the north neighbour.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "w_i": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Haseloff weight of the east face: 0 at marine margins and ice cliffs, else 1.",
+          "shape": ["x", "y"]
+        },
+        "w_j": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Haseloff weight of the north face.",
+          "shape": ["x", "y"]
+        },
+        "h_x0": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Surface slope along x on the east face, w_i (h_e - h)/dx.",
+          "shape": ["x", "y"]
+        },
+        "h_y1": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Surface slope along y on the north face, w_j (h_n - h)/dy.",
+          "shape": ["x", "y"]
+        },
+        "h_x0_w": {"type": "unknown", "units": "1", "description": "h_x0 of the west neighbour.", "shape": ["x", "y"]},
+        "h_x0_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "h_x0 of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "h_x0_nw": {
+          "type": "unknown",
+          "units": "1",
+          "description": "h_x0 of the north-west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "w_i_w": {"type": "unknown", "units": "1", "description": "w_i of the west neighbour.", "shape": ["x", "y"]},
+        "w_i_n": {"type": "unknown", "units": "1", "description": "w_i of the north neighbour.", "shape": ["x", "y"]},
+        "w_i_nw": {
+          "type": "unknown",
+          "units": "1",
+          "description": "w_i of the north-west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "h_y1_e": {"type": "unknown", "units": "1", "description": "h_y1 of the east neighbour.", "shape": ["x", "y"]},
+        "h_y1_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "h_y1 of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "h_y1_se": {
+          "type": "unknown",
+          "units": "1",
+          "description": "h_y1 of the south-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "w_j_e": {"type": "unknown", "units": "1", "description": "w_j of the east neighbour.", "shape": ["x", "y"]},
+        "w_j_s": {"type": "unknown", "units": "1", "description": "w_j of the south neighbour.", "shape": ["x", "y"]},
+        "w_j_se": {
+          "type": "unknown",
+          "units": "1",
+          "description": "w_j of the south-east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "h_x1": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Surface slope along x on the north face: the w_i-weighted mean of the four surrounding east-face slopes, with the two-point fallback where w_j = 0.",
+          "shape": ["x", "y"]
+        },
+        "h_y0": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Surface slope along y on the east face: the w_j-weighted mean of the four surrounding north-face slopes.",
+          "shape": ["x", "y"]
+        },
+        "alpha_x": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Surface-slope magnitude on the east face.",
+          "shape": ["x", "y"]
+        },
+        "alpha_y": {
+          "type": "unknown",
+          "units": "1",
+          "description": "Surface-slope magnitude on the north face.",
+          "shape": ["x", "y"]
+        },
+        "thk_x": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Ice thickness on the east face, the mean of the two cells.",
+          "shape": ["x", "y"]
+        },
+        "depth_x": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Depth below the surface on the east face at each storage level.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "p_x": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Overburden pressure on the east face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "sigma_x": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Shear stress alpha p on the east face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "flow_x": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "Strain rate A(T) sigma^n of the flow law on the east-face enthalpy column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "delta_x": {
+          "type": "unknown",
+          "units": "1/(Pa*s)",
+          "description": "Diffusivity integrand e theta 2 p flow on the east face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "D_x": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "SIA diffusivity on the east face: the integral of depth * delta over the face column (trapezoids over the full storage intervals, plus the partial top interval), 0 on the domain's eastern boundary faces (the grid is not periodic for this test, SIAFD.cc).",
+          "shape": ["x", "y"]
+        },
+        "thk_y": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Ice thickness on the north face, the mean of the two cells.",
+          "shape": ["x", "y"]
+        },
+        "depth_y": {
+          "type": "unknown",
+          "units": "m",
+          "description": "Depth below the surface on the north face at each storage level.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "p_y": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Overburden pressure on the north face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "sigma_y": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Shear stress alpha p on the north face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "flow_y": {
+          "type": "unknown",
+          "units": "1/s",
+          "description": "Strain rate A(T) sigma^n of the flow law on the north-face enthalpy column.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "delta_y": {
+          "type": "unknown",
+          "units": "1/(Pa*s)",
+          "description": "Diffusivity integrand e theta 2 p flow on the north face.",
+          "shape": ["x", "y", "zlev"]
+        },
+        "D_y": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "SIA diffusivity on the north face: the integral of depth * delta over the face column (trapezoids over the full storage intervals, plus the partial top interval), 0 on the domain's northern boundary faces (the grid is not periodic for this test, SIAFD.cc).",
+          "shape": ["x", "y"]
+        },
+        "q_x": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Diffusive SIA flux through the east face, -D_x h_x0 (SIAFD::compute_diffusive_flux).",
+          "shape": ["x", "y"]
+        },
+        "q_y": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Diffusive SIA flux through the north face, -D_y h_y1.",
+          "shape": ["x", "y"]
+        },
+        "D_max": {
+          "type": "unknown",
+          "units": "m^2/s",
+          "description": "Largest SIA diffusivity over all faces (SIAFD m_D_max), for the diffusivity step limit."
+        }
+      },
+      "equations": [
+        {
+          "lhs": "z",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["k"],
+            "ranges": {"k": {"from": "zlev"}},
+            "expr": {"op": "*", "args": [{"op": "-", "args": ["k", 1]}, "dz"]}
+          }
+        },
+        {"lhs": "H_e", "rhs": {"op": "east", "args": ["H"]}},
+        {"lhs": "H_n", "rhs": {"op": "north", "args": ["H"]}},
+        {"lhs": "mask_e", "rhs": {"op": "east", "args": ["mask"]}},
+        {"lhs": "mask_n", "rhs": {"op": "north", "args": ["mask"]}},
+        {"lhs": "surface_e", "rhs": {"op": "east", "args": ["surface"]}},
+        {"lhs": "surface_n", "rhs": {"op": "north", "args": ["surface"]}},
+        {"lhs": "E_e", "rhs": {"op": "east3", "args": ["E"]}},
+        {"lhs": "E_n", "rhs": {"op": "north3", "args": ["E"]}},
+        {
+          "lhs": "w_i",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "haseloff_weight",
+              "args": [
+                {"op": "index", "args": ["mask", "i", "j"]},
+                {"op": "index", "args": ["mask_e", "i", "j"]},
+                {"op": "index", "args": ["surface", "i", "j"]},
+                {"op": "index", "args": ["surface_e", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "w_j",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "haseloff_weight",
+              "args": [
+                {"op": "index", "args": ["mask", "i", "j"]},
+                {"op": "index", "args": ["mask_n", "i", "j"]},
+                {"op": "index", "args": ["surface", "i", "j"]},
+                {"op": "index", "args": ["surface_n", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "h_x0",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "haseloff_gradient",
+              "args": [
+                {"op": "index", "args": ["w_i", "i", "j"]},
+                {"op": "index", "args": ["surface", "i", "j"]},
+                {"op": "index", "args": ["surface_e", "i", "j"]},
+                "dx"
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "h_y1",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "haseloff_gradient",
+              "args": [
+                {"op": "index", "args": ["w_j", "i", "j"]},
+                {"op": "index", "args": ["surface", "i", "j"]},
+                {"op": "index", "args": ["surface_n", "i", "j"]},
+                "dy"
+              ]
+            }
+          }
+        },
+        {"lhs": "h_x0_w", "rhs": {"op": "west", "args": ["h_x0"]}},
+        {"lhs": "h_x0_n", "rhs": {"op": "north", "args": ["h_x0"]}},
+        {"lhs": "h_x0_nw", "rhs": {"op": "west", "args": ["h_x0_n"]}},
+        {"lhs": "w_i_w", "rhs": {"op": "west", "args": ["w_i"]}},
+        {"lhs": "w_i_n", "rhs": {"op": "north", "args": ["w_i"]}},
+        {"lhs": "w_i_nw", "rhs": {"op": "west", "args": ["w_i_n"]}},
+        {"lhs": "h_y1_e", "rhs": {"op": "east", "args": ["h_y1"]}},
+        {"lhs": "h_y1_s", "rhs": {"op": "south", "args": ["h_y1"]}},
+        {"lhs": "h_y1_se", "rhs": {"op": "east", "args": ["h_y1_s"]}},
+        {"lhs": "w_j_e", "rhs": {"op": "east", "args": ["w_j"]}},
+        {"lhs": "w_j_s", "rhs": {"op": "south", "args": ["w_j"]}},
+        {"lhs": "w_j_se", "rhs": {"op": "east", "args": ["w_j_s"]}},
+        {
+          "lhs": "h_x1",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "haseloff_hx1",
+              "args": [
+                {"op": "index", "args": ["w_j", "i", "j"]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                {"op": "index", "args": ["h_x0", "i", "j"]},
+                {"op": "index", "args": ["h_x0_w", "i", "j"]},
+                {"op": "index", "args": ["h_x0_nw", "i", "j"]},
+                {"op": "index", "args": ["h_x0_n", "i", "j"]},
+                {"op": "index", "args": ["w_i", "i", "j"]},
+                {"op": "index", "args": ["w_i_w", "i", "j"]},
+                {"op": "index", "args": ["w_i_nw", "i", "j"]},
+                {"op": "index", "args": ["w_i_n", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "h_y0",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "haseloff_hy0",
+              "args": [
+                {"op": "index", "args": ["w_i", "i", "j"]},
+                {"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]},
+                {"op": "index", "args": ["h_y1", "i", "j"]},
+                {"op": "index", "args": ["h_y1_s", "i", "j"]},
+                {"op": "index", "args": ["h_y1_se", "i", "j"]},
+                {"op": "index", "args": ["h_y1_e", "i", "j"]},
+                {"op": "index", "args": ["w_j", "i", "j"]},
+                {"op": "index", "args": ["w_j_s", "i", "j"]},
+                {"op": "index", "args": ["w_j_se", "i", "j"]},
+                {"op": "index", "args": ["w_j_e", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "alpha_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "sia_face_alpha",
+              "args": [{"op": "index", "args": ["h_x0", "i", "j"]}, {"op": "index", "args": ["h_y0", "i", "j"]}]
+            }
+          }
+        },
+        {
+          "lhs": "alpha_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "sia_face_alpha",
+              "args": [{"op": "index", "args": ["h_x1", "i", "j"]}, {"op": "index", "args": ["h_y1", "i", "j"]}]
+            }
+          }
+        },
+        {
+          "lhs": "thk_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                0.5,
+                {
+                  "op": "+",
+                  "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["H_e", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "depth_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "-",
+              "args": [{"op": "index", "args": ["thk_x", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]
+            }
+          }
+        },
+        {
+          "lhs": "p_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {"op": "sia_pressure", "args": [{"op": "index", "args": ["depth_x", "i", "j", "k"]}]}
+          }
+        },
+        {
+          "lhs": "sigma_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [{"op": "index", "args": ["alpha_x", "i", "j"]}, {"op": "index", "args": ["p_x", "i", "j", "k"]}]
+            }
+          }
+        },
+        {
+          "lhs": "flow_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "sia_flow_arr",
+              "args": [
+                {
+                  "op": "*",
+                  "args": [
+                    0.5,
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_e", "i", "j", "k"]}]
+                    }
+                  ]
+                },
+                {"op": "index", "args": ["p_x", "i", "j", "k"]},
+                {"op": "index", "args": ["sigma_x", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "delta_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "sia_delta",
+              "args": [
+                {"op": "index", "args": ["p_x", "i", "j", "k"]},
+                {"op": "index", "args": ["flow_x", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "D_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "<", "args": ["i", "NX"]},
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [1, {"op": "-", "args": ["NZ", 1]}]},
+                      "expr": {
+                        "op": "*",
+                        "args": [
+                          0.5,
+                          {
+                            "op": "-",
+                            "args": [{"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}, {"op": "index", "args": ["z", "k"]}]
+                          },
+                          {
+                            "op": "+",
+                            "args": [
+                              {
+                                "op": "*",
+                                "args": [
+                                  {"op": "index", "args": ["depth_x", "i", "j", "k"]},
+                                  {"op": "index", "args": ["delta_x", "i", "j", "k"]}
+                                ]
+                              },
+                              {
+                                "op": "*",
+                                "args": [
+                                  {"op": "index", "args": ["depth_x", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                  {"op": "index", "args": ["delta_x", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "filter": {
+                        "op": "<=",
+                        "args": [
+                          {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                          {"op": "index", "args": ["thk_x", "i", "j"]}
+                        ]
+                      }
+                    },
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [1, {"op": "-", "args": ["NZ", 1]}]},
+                      "expr": {
+                        "op": "sia_D_cap",
+                        "args": [
+                          {"op": "index", "args": ["depth_x", "i", "j", "k"]},
+                          {"op": "index", "args": ["delta_x", "i", "j", "k"]}
+                        ]
+                      },
+                      "filter": {
+                        "op": "and",
+                        "args": [
+                          {
+                            "op": "<=",
+                            "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["thk_x", "i", "j"]}]
+                          },
+                          {
+                            "op": ">",
+                            "args": [
+                              {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                              {"op": "index", "args": ["thk_x", "i", "j"]}
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "op": "ifelse",
+                      "args": [
+                        {
+                          "op": "<=",
+                          "args": [{"op": "index", "args": ["z", "NZ"]}, {"op": "index", "args": ["thk_x", "i", "j"]}]
+                        },
+                        {
+                          "op": "sia_D_cap",
+                          "args": [
+                            {"op": "index", "args": ["depth_x", "i", "j", "NZ"]},
+                            {"op": "index", "args": ["delta_x", "i", "j", "NZ"]}
+                          ]
+                        },
+                        0.0
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "thk_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "*",
+              "args": [
+                0.5,
+                {
+                  "op": "+",
+                  "args": [{"op": "index", "args": ["H", "i", "j"]}, {"op": "index", "args": ["H_n", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "depth_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "-",
+              "args": [{"op": "index", "args": ["thk_y", "i", "j"]}, {"op": "index", "args": ["z", "k"]}]
+            }
+          }
+        },
+        {
+          "lhs": "p_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {"op": "sia_pressure", "args": [{"op": "index", "args": ["depth_y", "i", "j", "k"]}]}
+          }
+        },
+        {
+          "lhs": "sigma_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "*",
+              "args": [{"op": "index", "args": ["alpha_y", "i", "j"]}, {"op": "index", "args": ["p_y", "i", "j", "k"]}]
+            }
+          }
+        },
+        {
+          "lhs": "flow_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "sia_flow_arr",
+              "args": [
+                {
+                  "op": "*",
+                  "args": [
+                    0.5,
+                    {
+                      "op": "+",
+                      "args": [{"op": "index", "args": ["E", "i", "j", "k"]}, {"op": "index", "args": ["E_n", "i", "j", "k"]}]
+                    }
+                  ]
+                },
+                {"op": "index", "args": ["p_y", "i", "j", "k"]},
+                {"op": "index", "args": ["sigma_y", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "delta_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j", "k"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}, "k": {"from": "zlev"}},
+            "expr": {
+              "op": "sia_delta",
+              "args": [
+                {"op": "index", "args": ["p_y", "i", "j", "k"]},
+                {"op": "index", "args": ["flow_y", "i", "j", "k"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "D_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {"op": "<", "args": ["j", "NY"]},
+                {
+                  "op": "+",
+                  "args": [
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [1, {"op": "-", "args": ["NZ", 1]}]},
+                      "expr": {
+                        "op": "*",
+                        "args": [
+                          0.5,
+                          {
+                            "op": "-",
+                            "args": [{"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]}, {"op": "index", "args": ["z", "k"]}]
+                          },
+                          {
+                            "op": "+",
+                            "args": [
+                              {
+                                "op": "*",
+                                "args": [
+                                  {"op": "index", "args": ["depth_y", "i", "j", "k"]},
+                                  {"op": "index", "args": ["delta_y", "i", "j", "k"]}
+                                ]
+                              },
+                              {
+                                "op": "*",
+                                "args": [
+                                  {"op": "index", "args": ["depth_y", "i", "j", {"op": "+", "args": ["k", 1]}]},
+                                  {"op": "index", "args": ["delta_y", "i", "j", {"op": "+", "args": ["k", 1]}]}
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "filter": {
+                        "op": "<=",
+                        "args": [
+                          {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                          {"op": "index", "args": ["thk_y", "i", "j"]}
+                        ]
+                      }
+                    },
+                    {
+                      "op": "faq",
+                      "args": [],
+                      "output_idx": [],
+                      "ranges": {"k": [1, {"op": "-", "args": ["NZ", 1]}]},
+                      "expr": {
+                        "op": "sia_D_cap",
+                        "args": [
+                          {"op": "index", "args": ["depth_y", "i", "j", "k"]},
+                          {"op": "index", "args": ["delta_y", "i", "j", "k"]}
+                        ]
+                      },
+                      "filter": {
+                        "op": "and",
+                        "args": [
+                          {
+                            "op": "<=",
+                            "args": [{"op": "index", "args": ["z", "k"]}, {"op": "index", "args": ["thk_y", "i", "j"]}]
+                          },
+                          {
+                            "op": ">",
+                            "args": [
+                              {"op": "index", "args": ["z", {"op": "+", "args": ["k", 1]}]},
+                              {"op": "index", "args": ["thk_y", "i", "j"]}
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "op": "ifelse",
+                      "args": [
+                        {
+                          "op": "<=",
+                          "args": [{"op": "index", "args": ["z", "NZ"]}, {"op": "index", "args": ["thk_y", "i", "j"]}]
+                        },
+                        {
+                          "op": "sia_D_cap",
+                          "args": [
+                            {"op": "index", "args": ["depth_y", "i", "j", "NZ"]},
+                            {"op": "index", "args": ["delta_y", "i", "j", "NZ"]}
+                          ]
+                        },
+                        0.0
+                      ]
+                    }
+                  ]
+                },
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "q_x",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {
+                  "op": "*",
+                  "args": [{"op": "index", "args": ["D_x", "i", "j"]}, {"op": "index", "args": ["h_x0", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "q_y",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                {
+                  "op": "*",
+                  "args": [{"op": "index", "args": ["D_y", "i", "j"]}, {"op": "index", "args": ["h_y1", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "D_max",
+          "rhs": {
+            "op": "max",
+            "args": [
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": [],
+                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                "expr": {"op": "index", "args": ["D_x", "i", "j"]},
+                "reduce": "max"
+              },
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": [],
+                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                "expr": {"op": "index", "args": ["D_y", "i", "j"]},
+                "reduce": "max"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

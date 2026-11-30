@@ -1,0 +1,156 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "stress_balance",
+    "description": "The stress-balance fields PISM stores once per step, right after the SSA solve (stage 3 of the eqice project): StressBalance::update computes the advective velocity, the SIA diffusive flux and its largest diffusivity, the basal frictional heating (and the 3-D velocities and strain heating, which come with the energy and age components), and every later stage of IceModel::step reads those stored fields. The run config's stress_balance map copies the SSA and SIA observeds into these parameters (QUESTIONS.md Q2). Also the 2-D CFL step limit. Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/StressBalance.cc, timestepping.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:stress_balance"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "StressBalance": {
+      "operator_imports": [{"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}],
+      "variables": {
+        "u_adv": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Advective velocity, x component, stored after the SSA solve (map stress_balance, from ssa.u_pp).",
+          "shape": ["x", "y"]
+        },
+        "v_adv": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 0.0,
+          "description": "Advective velocity, y component (from ssa.v_pp).",
+          "shape": ["x", "y"]
+        },
+        "q_x": {
+          "type": "parameter",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "SIA diffusive flux through the east face (from sia.q_x).",
+          "shape": ["x", "y"]
+        },
+        "q_y": {
+          "type": "parameter",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "SIA diffusive flux through the north face (from sia.q_y).",
+          "shape": ["x", "y"]
+        },
+        "D_max": {
+          "type": "parameter",
+          "units": "m^2/s",
+          "default": 0.0,
+          "description": "Largest SIA diffusivity (from sia.D_max)."
+        },
+        "F_b": {
+          "type": "parameter",
+          "units": "W/m^2",
+          "default": 0.0,
+          "description": "Basal frictional heating (from ssa.F_b).",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "dx": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along x (2 Lx / Mx)."
+        },
+        "dy": {
+          "type": "parameter",
+          "units": "m",
+          "default": 58064.51612903226,
+          "description": "Grid spacing along y (2 Ly / My)."
+        },
+        "max_dt": {
+          "type": "parameter",
+          "units": "s",
+          "default": 31536000.0,
+          "description": "Maximum time step (time_stepping.maximum_time_step, 1 yr of 365 days); seeds the step limits as PISM does."
+        },
+        "cfl_2d": {
+          "type": "unknown",
+          "units": "s",
+          "description": "2-D CFL step limit of the advective flux (max_timestep_cfl_2d): the least 1/(|u|/dx + |v|/dy) over icy cells, at most max_dt."
+        }
+      },
+      "equations": [
+        {
+          "lhs": "cfl_2d",
+          "rhs": {
+            "op": "min",
+            "args": [
+              "max_dt",
+              {
+                "op": "faq",
+                "args": [],
+                "output_idx": [],
+                "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+                "expr": {
+                  "op": "ifelse",
+                  "args": [
+                    {
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "==",
+                          "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                        },
+                        {
+                          "op": ">",
+                          "args": [
+                            {
+                              "op": "+",
+                              "args": [
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u_adv", "i", "j"]}]}, "dx"]},
+                                {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v_adv", "i", "j"]}]}, "dy"]}
+                              ]
+                            },
+                            2.2250738585072014e-308
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "/",
+                      "args": [
+                        1.0,
+                        {
+                          "op": "+",
+                          "args": [
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["u_adv", "i", "j"]}]}, "dx"]},
+                            {"op": "/", "args": [{"op": "abs", "args": [{"op": "index", "args": ["v_adv", "i", "j"]}]}, "dy"]}
+                          ]
+                        }
+                      ]
+                    },
+                    "max_dt"
+                  ]
+                },
+                "reduce": "min"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

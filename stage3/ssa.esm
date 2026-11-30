@@ -2,7 +2,7 @@
   "esm": "2.6.0",
   "metadata": {
     "name": "ssa",
-    "description": "PISM's SSAFD shallow-shelf stress balance (stage 3 of the eqice project) stated as the algebraic equations it solves: 0 ~ g_u, 0 ~ g_v, where g = tau_d - A(nuH, beta) u is PISM's momentum balance A u = tau_d (SSAFDBase::fd_operator, assemble_rhs; stress_balance.calving_front_stress_bc off) written as the divergence of the membrane stresses on the cell faces, (T_xx,e - T_xx,w)/dx + (T_xy,n - T_xy,s)/dy - beta u + tau_d,x, which is PISM's 18-point operator term for term. The effective viscosity times thickness nuH (on the east and north face of each cell) and the plastic drag coefficient beta are observeds of u and v, so a run config that freezes them gets PISM's Picard iteration A(nuH_k, beta_k) u_{k+1} = tau_d exactly; nothing here iterates. Neighbours are PISM's periodic DMDA ghosts (grid_operators.esm). The vertically averaged face hardness, the driving stress with its slope weights, the strength extension below 50 m, the lateral-margin drag and the replacement of a zero diagonal follow SSAFDBase.cc; u_pp, v_pp are the velocities after SSA::extrapolate_velocity and F_b the basal frictional heating. Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/ssa/SSAFDBase.cc, SSAFD.cc, SSA.cc, ShallowStressBalance.cc).",
+    "description": "PISM's SSAFD shallow-shelf stress balance (stage 3 of the eqice project) stated as the algebraic equations it solves: 0 ~ g_u, 0 ~ g_v, where g = tau_d - A(nuH, beta) u is PISM's momentum balance A u = tau_d (SSAFDBase::fd_operator, assemble_rhs; stress_balance.calving_front_stress_bc off) written as the divergence of the membrane stresses on the cell faces, (T_xx,e - T_xx,w)/dx + (T_xy,n - T_xy,s)/dy - beta u + tau_d,x, which is PISM's 18-point operator term for term. The effective viscosity times thickness nuH (on the east and north face of each cell) and the plastic drag coefficient beta are observeds of u and v, so a run config that freezes them gets PISM's Picard iteration A(nuH_k, beta_k) u_{k+1} = tau_d exactly; nothing here iterates. Neighbours are PISM's periodic DMDA ghosts (grid_operators.esm). The vertically averaged face hardness, the driving stress with its slope weights, the strength extension below 50 m, the lateral-margin drag and the replacement of a zero diagonal follow SSAFDBase.cc; u_pp, v_pp are the velocities after SSA::extrapolate_velocity and F_b the basal frictional heating. As in PISM, the operator, hardness and driving stress read the stress balance's own cell type (threshold 10 m), the extrapolation and frictional heating the geometry's (threshold 0.01 m). Reference implementation: PISM v2.3.2 (stage1/pism/src/stressbalance/ssa/SSAFDBase.cc, SSAFD.cc, SSA.cc, ShallowStressBalance.cc).",
     "license": "GPL-3.0-or-later",
     "tags": ["eqice:stage3", "pism:ssa", "grid:cartesian_uniform_2d"]
   },
@@ -43,12 +43,30 @@
           "description": "Ice surface elevation (from geometry.surface).",
           "shape": ["x", "y"]
         },
-        "mask": {
+        "mask_geom": {
           "type": "parameter",
           "units": "1",
           "default": 0.0,
-          "description": "Cell type (from geometry.mask): 0 ice-free bedrock, 2 grounded ice, 3 floating ice, 4 ice-free ocean.",
+          "description": "Cell type of the geometry (from geometry.mask, threshold geometry.ice_free_thickness_standard): read by the velocity extrapolation and the basal frictional heating, as PISM reads inputs.geometry->cell_type there.",
           "shape": ["x", "y"]
+        },
+        "sea_level": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Sea level elevation (constant 0 in Test F)."
+        },
+        "rho_water": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 1028.0,
+          "description": "Sea water density (constants.sea_water.density)."
+        },
+        "H_ice_free": {
+          "type": "parameter",
+          "units": "m",
+          "default": 10.0,
+          "description": "Ice-free thickness threshold of the stress balance's own cell type (stress_balance.ice_free_thickness_standard)."
         },
         "topg": {
           "type": "parameter",
@@ -205,6 +223,12 @@
           "description": "SSA velocity, y component: an algebraic unknown, constrained by 0 ~ g_v.",
           "shape": ["x", "y"]
         },
+        "mask": {
+          "type": "unknown",
+          "units": "1",
+          "description": "The stress balance's own cell type (SSAFDBase::initialize_iterations): GeometryCalculator with the threshold H_ice_free, 0 ice-free bedrock, 2 grounded ice, 3 floating ice, 4 ice-free ocean. The operator, the hardness and the driving stress read it.",
+          "shape": ["x", "y"]
+        },
         "z": {
           "type": "unknown",
           "units": "m",
@@ -225,6 +249,30 @@
           "type": "unknown",
           "units": "1",
           "description": "mask of the south neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_e": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the east neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_w": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the west neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_n": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the north neighbour.",
+          "shape": ["x", "y"]
+        },
+        "mask_geom_s": {
+          "type": "unknown",
+          "units": "1",
+          "description": "mask_geom of the south neighbour.",
           "shape": ["x", "y"]
         },
         "surface_e": {
@@ -514,6 +562,25 @@
       },
       "equations": [
         {
+          "lhs": "mask",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "pism_cell_mask",
+              "args": [
+                "sea_level",
+                {"op": "index", "args": ["topg", "i", "j"]},
+                {"op": "index", "args": ["H", "i", "j"]},
+                {"op": "/", "args": ["rho_ice", "rho_water"]},
+                "H_ice_free"
+              ]
+            }
+          }
+        },
+        {
           "lhs": "z",
           "rhs": {
             "op": "faq",
@@ -529,6 +596,10 @@
         {"lhs": "mask_w", "rhs": {"op": "west", "args": ["mask"]}},
         {"lhs": "mask_n", "rhs": {"op": "north", "args": ["mask"]}},
         {"lhs": "mask_s", "rhs": {"op": "south", "args": ["mask"]}},
+        {"lhs": "mask_geom_e", "rhs": {"op": "east", "args": ["mask_geom"]}},
+        {"lhs": "mask_geom_w", "rhs": {"op": "west", "args": ["mask_geom"]}},
+        {"lhs": "mask_geom_n", "rhs": {"op": "north", "args": ["mask_geom"]}},
+        {"lhs": "mask_geom_s", "rhs": {"op": "south", "args": ["mask_geom"]}},
         {"lhs": "surface_e", "rhs": {"op": "east", "args": ["surface"]}},
         {"lhs": "surface_w", "rhs": {"op": "west", "args": ["surface"]}},
         {"lhs": "surface_n", "rhs": {"op": "north", "args": ["surface"]}},
@@ -1755,7 +1826,7 @@
               "args": [
                 {
                   "op": "==",
-                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom", "i", "j"]}]}, 1.0]
                 },
                 {"op": "index", "args": ["u", "i", "j"]},
                 {
@@ -1766,10 +1837,10 @@
                     {"op": "index", "args": ["u_e", "i", "j"]},
                     {"op": "index", "args": ["u_s", "i", "j"]},
                     {"op": "index", "args": ["u_w", "i", "j"]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_s", "i", "j"]}]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_w", "i", "j"]}]}
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_n", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_e", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_s", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_w", "i", "j"]}]}
                   ]
                 }
               ]
@@ -1788,7 +1859,7 @@
               "args": [
                 {
                   "op": "==",
-                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom", "i", "j"]}]}, 1.0]
                 },
                 {"op": "index", "args": ["v", "i", "j"]},
                 {
@@ -1799,10 +1870,10 @@
                     {"op": "index", "args": ["v_e", "i", "j"]},
                     {"op": "index", "args": ["v_s", "i", "j"]},
                     {"op": "index", "args": ["v_w", "i", "j"]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_n", "i", "j"]}]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_e", "i", "j"]}]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_s", "i", "j"]}]},
-                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_w", "i", "j"]}]}
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_n", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_e", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_s", "i", "j"]}]},
+                    {"op": "pism_icy", "args": [{"op": "index", "args": ["mask_geom_w", "i", "j"]}]}
                   ]
                 }
               ]
@@ -1832,7 +1903,7 @@
             "expr": {
               "op": "ssa_basal_frictional_heating",
               "args": [
-                {"op": "index", "args": ["mask", "i", "j"]},
+                {"op": "index", "args": ["mask_geom", "i", "j"]},
                 {
                   "op": "plastic_drag",
                   "args": [

@@ -1,0 +1,182 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "yield_stress",
+    "description": "PISM's Mohr-Coulomb basal yield stress (stage 3 of the eqice project): the stored yield stress tauc and the map that sets it once per step from the till water thickness and the overburden. Reference implementation: PISM v2.3.2 (stage1/pism/src/basalstrength/MohrCoulombYieldStress.cc, MohrCoulombPointwise.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:basal_strength"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "MohrCoulombYieldStress": {
+      "operator_imports": [
+        {"ref": "../stage2/basal_templates.esm"},
+        {"ref": "../stage2/geometry_templates.esm", "bindings": {"NX": "NX", "NY": "NY"}}
+      ],
+      "variables": {
+        "tauc": {
+          "type": "parameter",
+          "units": "Pa",
+          "default": 0.0,
+          "description": "Basal yield stress: stored, set by the yield_stress map once per step (MohrCoulombYieldStress::update).",
+          "shape": ["x", "y"]
+        },
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "mask": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.0,
+          "description": "Cell type (from geometry.mask).",
+          "shape": ["x", "y"]
+        },
+        "W_till": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Till water thickness (from hydrology.W_till; 0 until the hydrology component exists).",
+          "shape": ["x", "y"]
+        },
+        "phi_deg": {
+          "type": "parameter",
+          "units": "degree",
+          "default": 30.0,
+          "description": "Till friction angle (basal_yield_stress.mohr_coulomb.till_phi_default).",
+          "shape": ["x", "y"]
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "g": {
+          "type": "parameter",
+          "units": "m/s^2",
+          "default": 9.81,
+          "description": "Standard gravity (constants.standard_gravity)."
+        },
+        "W_till_max": {
+          "type": "parameter",
+          "units": "m",
+          "default": 2.0,
+          "description": "Maximum till water thickness (hydrology.tillwat_max)."
+        },
+        "delta": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.02,
+          "description": "Till effective fraction of the overburden."
+        },
+        "N0": {
+          "type": "parameter",
+          "units": "Pa",
+          "default": 1000.0,
+          "description": "Reference effective pressure."
+        },
+        "e0": {"type": "parameter", "units": "1", "default": 0.69, "description": "Reference void ratio."},
+        "Cc": {
+          "type": "parameter",
+          "units": "1",
+          "default": 0.12,
+          "description": "Till compressibility coefficient."
+        },
+        "till_cohesion": {"type": "parameter", "units": "Pa", "default": 0.0, "description": "Till cohesion."},
+        "high_tauc": {
+          "type": "parameter",
+          "units": "Pa",
+          "default": 1000000.0,
+          "description": "Yield stress of ice-free cells (basal_yield_stress.ice_free_bedrock)."
+        },
+        "P_overburden": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Overburden pressure rho_ice g H.",
+          "shape": ["x", "y"]
+        },
+        "N_till": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Effective pressure on the till (Tulaczyk et al. 2000).",
+          "shape": ["x", "y"]
+        },
+        "tauc_new": {
+          "type": "unknown",
+          "units": "Pa",
+          "description": "Yield stress c0 + tan(phi) N_till under ice, high_tauc on ice-free cells (MohrCoulombYieldStress::update_impl; no slippery grounding lines, no transportable water). Source of the yield_stress map.",
+          "shape": ["x", "y"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "P_overburden",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "overburden_pressure", "args": ["rho_ice", "g", {"op": "index", "args": ["H", "i", "j"]}]}
+          }
+        },
+        {
+          "lhs": "N_till",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "mohr_coulomb_effective_pressure",
+              "args": [
+                "delta",
+                {"op": "index", "args": ["P_overburden", "i", "j"]},
+                {"op": "index", "args": ["W_till", "i", "j"]}
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "tauc_new",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "ifelse",
+              "args": [
+                {
+                  "op": "==",
+                  "args": [{"op": "pism_icy", "args": [{"op": "index", "args": ["mask", "i", "j"]}]}, 1.0]
+                },
+                {
+                  "op": "mohr_coulomb_yield_stress",
+                  "args": [
+                    {"op": "index", "args": ["N_till", "i", "j"]},
+                    {"op": "index", "args": ["phi_deg", "i", "j"]},
+                    "till_cohesion"
+                  ]
+                },
+                "high_tauc"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

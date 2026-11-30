@@ -1,0 +1,105 @@
+{
+  "esm": "2.6.0",
+  "metadata": {
+    "name": "ocean",
+    "description": "PISM's constant ocean model (stage 3 of the eqice project): shelf-base temperature at the pressure-melting point and a constant shelf-base mass flux (positive = melting, bugs.md #5). Inert on Test F, which has no floating ice. Reference implementation: PISM v2.3.2 (stage1/pism/src/coupler/ocean/Constant.cc).",
+    "license": "GPL-3.0-or-later",
+    "tags": ["eqice:stage3", "pism:ocean"]
+  },
+  "metaparameters": {
+    "NX": {"type": "integer", "default": 31, "description": "Number of cells along x (Test F: Mx = 31)."},
+    "NY": {"type": "integer", "default": 31, "description": "Number of cells along y (Test F: My = 31)."},
+    "NZ": {"type": "integer", "default": 61, "description": "Number of storage levels (Test F: Mz = 61)."}
+  },
+  "index_sets": {
+    "x": {"kind": "interval", "size": "NX"},
+    "y": {"kind": "interval", "size": "NY"},
+    "zlev": {"kind": "interval", "size": "NZ"}
+  },
+  "models": {
+    "OceanConstant": {
+      "variables": {
+        "H": {
+          "type": "parameter",
+          "units": "m",
+          "default": 0.0,
+          "description": "Ice thickness (from geometry.H).",
+          "shape": ["x", "y"]
+        },
+        "rho_ice": {
+          "type": "parameter",
+          "units": "kg/m^3",
+          "default": 910.0,
+          "description": "Ice density (constants.ice.density)."
+        },
+        "g": {
+          "type": "parameter",
+          "units": "m/s^2",
+          "default": 9.81,
+          "description": "Standard gravity (constants.standard_gravity)."
+        },
+        "T_melting": {
+          "type": "parameter",
+          "units": "K",
+          "default": 273.15,
+          "description": "Melting point at atmospheric pressure."
+        },
+        "beta_Clausius_Clapeyron": {
+          "type": "parameter",
+          "units": "K/Pa",
+          "default": 7.9e-08,
+          "description": "Clausius-Clapeyron constant."
+        },
+        "melt_rate": {
+          "type": "parameter",
+          "units": "m/s",
+          "default": 1.6450966622180257e-09,
+          "description": "Sub-shelf melt rate of ocean::Constant (0.051914 m/yr per its Julian-year message, 1.6450965523279158e-9 m/s)."
+        },
+        "shelf_base_temperature": {
+          "type": "unknown",
+          "units": "K",
+          "description": "Shelf-base temperature: the pressure-melting point T_melting - beta rho_ice g H (ocean::Constant::update_impl).",
+          "shape": ["x", "y"]
+        },
+        "shelf_base_mass_flux": {
+          "type": "unknown",
+          "units": "kg/(m^2*s)",
+          "description": "Shelf-base mass flux melt_rate rho_ice, positive = melting (bugs.md #5).",
+          "shape": ["x", "y"]
+        }
+      },
+      "equations": [
+        {
+          "lhs": "shelf_base_temperature",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {
+              "op": "-",
+              "args": [
+                "T_melting",
+                {
+                  "op": "*",
+                  "args": ["beta_Clausius_Clapeyron", "rho_ice", "g", {"op": "index", "args": ["H", "i", "j"]}]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "lhs": "shelf_base_mass_flux",
+          "rhs": {
+            "op": "faq",
+            "args": [],
+            "output_idx": ["i", "j"],
+            "ranges": {"i": {"from": "x"}, "j": {"from": "y"}},
+            "expr": {"op": "*", "args": ["melt_rate", "rho_ice"]}
+          }
+        }
+      ]
+    }
+  }
+}
