@@ -33,7 +33,9 @@ fields3 = {"E0": dumps.read_netcdf("energy/inputs_step1.nc", "enthalpy_in"),
 units = {"H0": "m", "topg0": "m", "tauc0": "Pa", "load_last0": "m", "W0": "m", "W_till0": "m", "bmelt0": "m/s",
          "E0": "J/kg", "age0": "s"}
 nx, ny = sb["H"].shape
-with netCDF4.Dataset(out, "w", format="NETCDF4") as d:
+# write under a job-specific name and rename, so concurrent Test F jobs never share a half-written file
+tmp = f"{out}.{os.getpid()}.tmp"
+with netCDF4.Dataset(tmp, "w", format="NETCDF4") as d:
     d.createDimension("x", nx)
     d.createDimension("y", ny)
     d.createDimension("zlev", fields3["E0"].shape[2])
@@ -46,4 +48,5 @@ with netCDF4.Dataset(out, "w", format="NETCDF4") as d:
         v = d.createVariable(k, "f8", ("x", "y", "zlev"))
         v.units = units[k]
         v[:] = a
+os.replace(tmp, out)
 print("wrote", out)
