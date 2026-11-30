@@ -40,3 +40,6 @@ stage1/runs/*.log
 # EarthSciAST Rust CLI binary (kept untracked per AGENTS.md)
 /earthscirust
 /esm
+
+# Python caches
+__pycache__/
